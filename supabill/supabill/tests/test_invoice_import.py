@@ -260,3 +260,14 @@ SWIFT/BIC: CHASUS33"""
 		self.assertIn("No CBIC rate", msgs[2])
 		self.assertIn("Payment status", msgs[3])
 		self.assertIn("Tax treatment", msgs[4])
+
+	def test_recheck_applies_review_fixes(self):
+		rows = ii.review(ii.read_csv(self.USER_FILE.format(p=P + "X").encode()))["rows"]
+		r = rows[0]
+		self.assertTrue(any("needs an address" in e for e in r["errors"]))
+		out = api.recheck({"row": r["row"], "invoice_number": r["invoice_number"], "values": r["values"],
+			"edits": {"client_address": "700 Canal St, Stamford, CT", "cbic_rate": "$ 96.25", "invoice_number": "ignored"}})
+		self.assertEqual(out["errors"], [])
+		self.assertEqual((out["values"]["client_address"], out["values"]["cbic_rate"]), ("700 Canal St, Stamford, CT", "96.25"))
+		bad = api.recheck({"row": 2, "invoice_number": r["invoice_number"], "values": r["values"], "edits": {"invoice_date": "not a date"}})
+		self.assertTrue(any("date" in e for e in bad["errors"]))

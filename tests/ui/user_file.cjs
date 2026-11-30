@@ -44,8 +44,19 @@ const FILE = '﻿' + [HEAD,
   const btn = dlg.getByRole('button', { name: /^Import \d+ invoice/ });
   check('Import is blocked until addresses are fixed', await btn.isDisabled());
   await p.screenshot({ path: OUT + '/70-user-file-review.png' });
-  for (const r of [2, 3, 4]) await p.getByLabel(`Client, row ${r}`).selectOption('UF Client ' + T);
-  check('Picking an existing client (with address) clears the problem', await btn.isEnabled());
+  check('Fix boxes appear under blocked rows', (await p.getByLabel(/^Client address, row /).count()) === 3);
+  // fix in the review: type the address for Matrix, and once for Madli (its second row gets it too)
+  await p.getByLabel('Client address, row 2').fill('700 Canal Street, Stamford, CT 06902, United States');
+  await Promise.all([p.waitForResponse((r) => r.url().includes('invoice_import.recheck')), p.getByLabel('Client address, row 2').press('Tab')]);
+  await p.getByLabel('Client address, row 3').fill('12 Test Lane, Toronto, Canada');
+  await Promise.all([p.waitForResponse((r) => r.url().includes('invoice_import.recheck')), p.getByLabel('Client address, row 3').press('Tab')]);
+  await p.waitForTimeout(400);
+  check('Same new client on another row gets the typed address', (await p.getByLabel('Client address, row 4').count()) === 0);
+  await p.screenshot({ path: OUT + '/73-review-fixed-inline.png' });
+  check('Typing the addresses in the review clears every problem', await btn.isEnabled());
+  // a different fix: an existing client can still be picked instead
+  await p.getByLabel('Client, row 4').selectOption('UF Client ' + T);
+  check('Picking an existing client also works', await btn.isEnabled());
   await btn.click();
   await dlg.getByText(/created/).first().waitFor({ timeout: 120000 });
   const res = (await dlg.innerText()).replace(/\s+/g, ' ');
@@ -54,6 +65,9 @@ const FILE = '﻿' + [HEAD,
   await p.getByLabel('Search register').fill(T);
   await p.waitForTimeout(900);
   check('The 3 invoices are listed in the Sales register', (await p.getByText(new RegExp(`^${T}/02[345]$`)).count()) === 3);
+  const inv = (await (await c.request.get(BASE + '/api/resource/SB Invoice/' + encodeURIComponent(T + '/023'))).json()).data;
+  check('Typed address is on the invoice and the new client', inv && inv.billing_address.startsWith('700 Canal Street') &&
+    (await (await c.request.get(BASE + '/api/resource/SB Client/' + encodeURIComponent('Matrix ' + T))).json()).data.address.startsWith('700 Canal Street'));
   await p.screenshot({ path: OUT + '/71-user-file-in-register.png' });
   check('No page errors', errors.length === 0, errors.join(' | '));
   await b.close();
