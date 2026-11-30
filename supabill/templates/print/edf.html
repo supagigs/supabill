@@ -2,82 +2,103 @@
 <html><head><meta charset="utf-8"><title>EDF {{ month }}</title>
 <style>
   * { box-sizing: border-box; }
-  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1b1f2a; font-size: 9.5px; line-height: 1.35; margin: 0; }
-  .an { text-align: right; font-size: 10px; color: #5b6475; }
-  h2 { text-align: center; margin: 0 0 10px; font-size: 15px; }
-  h4 { margin: 12px 0 5px; font-size: 11px; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #000; font-size: 9.5px; line-height: 1.35; margin: 0; }
+  .annex { text-align: right; font-size: 10px; }
+  .title { text-align: center; font-weight: bold; font-size: 14px; margin: 2px 0 8px; }
   table { width: 100%; border-collapse: collapse; }
-  td, th { border: 1px solid #9aa3b2; padding: 4px 6px; vertical-align: top; text-align: left; }
-  th { background: #eef1f6; font-size: 8.5px; }
-  table.svc td, table.svc th { padding: 3px 4px; font-size: 8.5px; word-wrap: break-word; }
-  table.svc { table-layout: fixed; }
+  td, th { border: 1px solid #000; padding: 4px 5px; vertical-align: top; text-align: left; }
+  th { font-weight: bold; text-align: center; font-size: 8.5px; }
+  td.sec { font-weight: bold; background: #f2f2f2; }
   tr { page-break-inside: avoid; }
-  .r { text-align: right; }
-  .na { color: #6b7280; font-style: italic; }
-  .bx { display: inline-block; width: 10px; height: 10px; border: 1px solid #333; margin: 0 2px -1px 6px; text-align: center; line-height: 9px; font-size: 9px; }
-  .fn { font-size: 9.5px; color: #4b5363; margin-top: 10px; }
-  .sig { margin-top: 26px; }
-  .sig td { border: none; padding: 0; }
+  .num { text-align: right; white-space: nowrap; }
+  .na { font-style: italic; }
+  .v { font-weight: bold; }
+  .cb { display: inline-block; width: 10px; height: 10px; border: 1px solid #000; margin: 0 2px -1px 5px; text-align: center; line-height: 9px; font-size: 9px; }
+  table.b2 { table-layout: fixed; }
+  table.b2 td, table.b2 th { font-size: 8.5px; padding: 3px 4px; word-wrap: break-word; }
+  .pb { page-break-before: always; }
+  .inner td { border: 0; padding: 0; }
+  .foot { font-size: 8.5px; margin-top: 8px; }
+  .sig { height: 46px; }
 </style></head>
 <body>
 {% autoescape true %}
-{% macro box(on) %}<span class="bx">{% if on %}&#10003;{% endif %}</span>{% endmacro %}
-<div class="an">Annex</div>
-<h2>Export Declaration Form</h2>
-<h4>1. General Information:</h4>
+{% macro cb(on) %}<span class="cb">{% if on %}&#10003;{% endif %}</span>{% endmacro %}
+{% macro NA() %}<span class="na">Not Applicable</span>{% endmacro %}
+{% set st = settings %}
+{% set we = st.is_company %}
+<div class="annex">Annex</div>
+<div class="title">Export Declaration Form</div>
 <table>
-  <tr><td style="width:50%">Type of export<sup>1</sup>: <s>Goods</s> / <b>Service</b>{% if is_software %} (software){% endif %}</td>
-      <td>Form No: {{ form_no or "" }}</td></tr>
-  <tr><td>Shipping Bill No. &amp; Date: <span class="na">Not applicable (services)</span></td>
-      <td>Mode of Transport/Delivery: {{ box(0) }}Air {{ box(0) }}Land {{ box(0) }}Sea {{ box(0) }}Post/Couriers {{ box(1) }}Internet {{ box(0) }}others</td></tr>
-  <tr><td>Category of Exporter: {% for c in categories %}{{ box(exporter_category == c) }}{{ c }} {% endfor %}</td>
-      <td>AD code: {{ settings.ad_code }}</td></tr>
-  <tr><td>IE Code: {{ settings.iec }}<br>GSTIN: {{ settings.gstin }}<br>PAN: {{ settings.pan }}</td>
-      <td>AD Name &amp; Address: <b>{{ settings.ad_bank_name }}</b>{% if settings.ad_branch_address %}, {{ settings.ad_branch_address }}{% endif %}</td></tr>
-  <tr><td>Exporter's Name &amp; Address:<br><b>{{ settings.legal_name }}</b>, {{ settings.company_address }}</td>
-      <td>Mode of Realisation: {{ box(0) }}L/C {{ box(0) }}BG {{ box(1) }}Others (advance payment, etc. including transfer/remittance to bank a/c maintained overseas)</td></tr>
-  <tr><td>Consignee Name &amp; Address: <span class="na">{% if lines|length > 1 %}Multiple recipients — see 2B{% elif lines %}{{ lines[0].client_name }}, {{ lines[0].address }}{% endif %}</span></td>
-      <td>Port of Loading / Source Port in case of SEZ: <span class="na">Not applicable</span></td></tr>
-  <tr><td>Third Party name &amp; Address (In case of third Party Payments for Exports): <span class="na">{% if wallets %}Collected via {{ wallets|join(", ") }}{% else %}None{% endif %}</span><br>Relationship between Exporter &amp; Third Party: <span class="na">—</span></td>
-      <td>Country of Final Destination: {{ countries|join(", ") or "—" }}<br>Port of Discharge: <span class="na">Not applicable</span></td></tr>
-  <tr><td>Name of the AD and AD code, in case of LC/BG: <span class="na">Not applicable</span></td>
-      <td>Date of Let Export order (LEO): <span class="na">Not applicable</span></td></tr>
-  <tr><td colspan="2">Description of Goods/Services: {{ lines|map(attribute="description")|unique|join("; ") or "—" }}</td></tr>
-  <tr><td colspan="2">Total FOB/Services value in words (INR)<sup>2,3</sup>: <b>{{ total_in_words or "Nil" }}</b></td></tr>
+  <tr><td colspan="2" class="sec">1. General Information:</td></tr>
+  <tr><td style="width:50%"><b>Type of export : <s>Goods</s>/Service</b>{% if is_software %} (software){% endif %}</td>
+      <td>Form No: {% if form_no %}<span class="v">{{ form_no }}</span>{% elif exporter_category == "SEZ" %}{% else %}{{ NA() }}{% endif %}</td></tr>
+  <tr><td>Shipping Bill No. &amp; Date: {{ NA() }}</td>
+      <td>Mode of Transport/Delivery: {{ cb(0) }}Air {{ cb(0) }}Land {{ cb(0) }}Sea {{ cb(0) }}Post/Couriers {{ cb(1) }}Internet {{ cb(0) }}others</td></tr>
+  <tr><td>Category of Exporter: {% for c in categories %}{{ cb(exporter_category == c) }}{{ c }}{% if c == "Others" %} (Specify){% endif %} {% endfor %}</td>
+      <td>AD code: <span class="v">{{ st.ad_code }}</span></td></tr>
+  <tr><td>IE Code: <span class="v">{{ st.iec }}</span><br><br>GSTIN: <span class="v">{{ st.gstin }}</span><br><br>PAN: <span class="v">{{ st.pan }}</span></td>
+      <td>AD Name &amp; Address:<br><span class="v">{{ st.ad_bank_name }}{% if st.ad_branch_address %}, {{ st.ad_branch_address }}{% endif %}</span></td></tr>
+  <tr><td>Exporters Name &amp; Address:<br><span class="v">{{ st.legal_name }}<br>{{ st.company_address }}</span></td>
+      <td>Mode of Realisation : {{ cb(realisation_mode == "L/C") }}L/C {{ cb(realisation_mode == "BG") }}BG {{ cb(realisation_mode == "Others") }}Others (advance payment, etc. including transfer/remittance to bank a/c maintained overseas)</td></tr>
+  <tr><td>Consignee Name &amp; Address:<br><span class="v">{{ consignee }}</span></td>
+      <td>Port of Loading / Source Port in case of SEZ : {{ NA() }}</td></tr>
+  <tr><td>Third Party name &amp; Address (In case of third Party Payments for Exports): {% if wallets %}<span class="na">Collected via {{ wallets|join(", ") }}</span>{% else %}{{ NA() }}{% endif %}<br>Relationship between Exporter &amp; Third Party: {{ NA() }}</td>
+      <td style="padding:0"><table class="inner"><tr>
+        <td style="width:50%;padding:4px 5px;border-right:1px solid #000">Country of Final Destination:<br><span class="v">{{ country_text }}</span></td>
+        <td style="padding:4px 5px">Port of Discharge: {{ NA() }}</td></tr></table></td></tr>
+  <tr><td>Name of the AD and AD code, in case of LC/BG: {% if realisation_mode == "Others" %}{{ NA() }}{% else %}<span class="v">{{ st.ad_bank_name }} / {{ st.ad_code }}</span>{% endif %}</td>
+      <td rowspan="2">Date of Let Export order (LEO): {{ NA() }}</td></tr>
+  <tr><td>Description of Goods/Services: <span class="v">{{ services_description }}</span></td></tr>
+  <tr><td colspan="2">Total FOB/Services value in words (INR): <span class="v">{% if total_inr %}{{ total_in_words }} (&#8377;{{ inr(total_inr) }}){% endif %}</span>
+      {% if currency_summary and total_inr %}<br>Invoice value: <span class="v">{{ currency_summary }}</span>{% endif %}</td></tr>
+  <tr><td colspan="2" class="sec">2A. Details of Export Value^ of Goods (This part shall be repeated for each invoice drawn under a shipping bill) : {{ NA() }} (export of services, see Part 2B)</td></tr>
 </table>
 
-<h4>2A. Details of Export Value of Goods <span class="na">— Not applicable (services export)</span></h4>
-<h4>2B. Details of Export Value of Services</h4>
-<div>Details of services provided to multiple recipients</div>
-<table class="svc">
-  <colgroup><col style="width:4%"><col style="width:15%"><col style="width:7%"><col style="width:9%"><col style="width:7%"><col style="width:6%"><col style="width:7%"><col style="width:8%"><col style="width:8%"><col style="width:15%"><col style="width:6%"><col style="width:8%"></colgroup>
-  <thead><tr><th>S. No.</th><th>Service recipient Name &amp; Address</th><th>Country</th><th>Invoice No.</th><th>Date</th><th>Currency</th>
-    <th class="r">Amount</th><th class="r">Net Realisable value</th><th>Contract No., if any, and Date</th><th>Description of services</th><th>SAC Code</th><th>Remarks</th></tr></thead>
-  <tbody>
+<table class="b2" style="margin-top:8px">
+  <colgroup><col style="width:4%"><col style="width:15%"><col style="width:8%"><col style="width:9%"><col style="width:7%"><col style="width:5%"><col style="width:8%"><col style="width:8%"><col style="width:8%"><col style="width:11%"><col style="width:6%"><col style="width:11%"></colgroup>
+  <tr><td colspan="12" class="sec">2B. Details of Export Value^ of Services</td></tr>
+  <tr><td colspan="12">Details of services provided to multiple recipients (invoices raised in {{ month_label }})</td></tr>
+  <tr><th rowspan="2">S. No.</th><th rowspan="2">Service recipient Name &amp; Address</th><th rowspan="2">Country</th><th colspan="4">Details of Invoice</th>
+      <th rowspan="2">Net Realisable value</th><th rowspan="2">Contract No., if any, and Date</th><th rowspan="2">Description of services</th><th rowspan="2">SAC Code</th><th rowspan="2">Remarks</th></tr>
+  <tr><th>No.</th><th>Date</th><th>Currency</th><th>Amount</th></tr>
   {% for l in lines %}
-    <tr><td>{{ loop.index }}</td><td><b>{{ l.client_name }}</b><br>{{ l.address }}</td><td>{{ l.country }}</td><td>{{ l.invoice }}</td>
-      <td>{{ fmt(l.invoice_date) }}</td><td>{{ l.currency }}</td><td class="r">{{ "%.2f"|format(l.amount or 0) }}</td>
-      <td class="r">{{ "%.2f"|format(l.net_realisable_value or 0) }}</td><td>{{ l.contract or "" }}</td><td>{{ l.description }}</td>
-      <td>{{ l.sac_code }}</td><td>{{ l.remarks or "" }}</td></tr>
+  <tr><td>{{ loop.index }}</td><td>{{ l.client_name }}<br>{{ l.address }}</td><td>{{ l.country }}</td><td>{{ l.invoice }}</td>
+      <td>{{ fmt(l.invoice_date) }}</td><td>{{ l.currency }}</td><td class="num">{{ money(l.amount) }}</td><td class="num">{{ money(l.net_realisable_value) }}</td>
+      <td>{{ l.contract or "" }}</td><td>{{ l.description }}</td><td>{{ l.sac_code }}</td>
+      <td>{{ l.remarks or "" }}{% if l.currency != "INR" and l.amount_inr %}{% if l.remarks %}<br>{% endif %}&#8377;{{ inr(l.amount_inr * (l.net_realisable_value / l.amount if l.amount else 1)) }} @{{ "%.4g"|format(l.amount_inr / l.amount if l.amount else 0) }}{% endif %}</td></tr>
   {% else %}
-    <tr><td colspan="12" class="na">No export invoices dated in this month</td></tr>
+  <tr><td colspan="12">&nbsp;</td></tr>
   {% endfor %}
-  </tbody>
+  {% for t in by_currency %}
+  <tr><td colspan="5" style="text-align:right"><b>Total</b></td><td><b>{{ t.currency }}</b></td><td class="num"><b>{{ money(t.amount) }}</b></td><td class="num"><b>{{ money(t.net) }}</b></td><td colspan="4"></td></tr>
+  {% endfor %}
 </table>
 
-<h4>3. Applicable for Export under FPO/Couriers <span class="na">— Not applicable</span></h4>
-<h4>4. Declaration by the Exporters (All types of exports)</h4>
-<table><tr><td>
-  I/We hereby declare that I/we am/are the <s>seller/consignor of the goods</s>/ provider of services in respect of which this declaration is made and that the particulars given above are true and that the value to be received from the buyer/third party represents the export value contracted and declared above. I/We undertake that I/we have delivered/ will deliver to the authorised dealer named above the foreign exchange / Indian Rupees representing the full value of the <s>goods</s>/services exported as above on or before <b>{{ fmt(realise_by) or "……………" }}</b> (i.e. within the period of realisation stipulated by RBI from time to time) in the manner specified in the Regulations made under the Foreign Exchange Management Act, 1999.<br><br>
-  I/We also undertake to submit the documents pertaining to exports declared in this form, to the Authorised Dealer named above, as may be required under the Act.
-  <table class="sig"><tr><td>Date: {{ date }} &nbsp; Place: {{ settings.signatory_place }}</td>
-    <td class="r">(Signature of Exporter)<br>{{ settings.signatory_name }}{% if settings.signatory_name and settings.signatory_designation %}, {% endif %}{{ settings.signatory_designation }}</td></tr></table>
-</td></tr></table>
-
-<h4>5. Space for use of Specified Authority (Custom/SEZ/AD/STPI):</h4>
-<table><tr><td>Certified, on the basis of above declaration at 4, that the goods/services described above and the export value declared by the exporter in this form is as per the corresponding invoice/gist of invoices submitted and declared by the exporter.
-  <table class="sig"><tr><td>Date:</td><td class="r">(Signature of Designated/Authorised officials of Custom/SEZ/Authorised Dealer/STPI)</td></tr></table>
-</td></tr></table>
-<div class="fn">1. Strike out whichever is not applicable. &nbsp;2. If the full export value is not ascertainable at the time of export, the value which the exporter, having regard to the prevailing market conditions, expects to receive. &nbsp;3. Export value may be indicated as nil in case sent without any consideration.</div>
+<div class="pb"></div>
+<table style="margin-top:8px">
+  <tr><td colspan="2" class="sec">3. Applicable for Export under FPO/Couriers</td></tr>
+  <tr><td style="height:48px;width:60%">Name of the Foreign post Office/Courier: {{ NA() }}<br><br>Number &amp; date of Parcel receipts: {{ NA() }}</td>
+      <td style="vertical-align:bottom">Stamp &amp; Signature of Authorised Dealer</td></tr>
+  <tr><td colspan="2" class="sec">4. Declaration by the Exporters (All types of exports)</td></tr>
+  <tr><td colspan="2" style="text-align:justify;line-height:1.45">
+    {% if we %}<s>I</s>/We hereby declare that <s>I</s>/we <s>am</s>/are{% else %}I/<s>We</s> hereby declare that I/<s>we</s> am/<s>are</s>{% endif %}
+    the <s>seller/consignor of the goods/</s> provider of services in respect of which this declaration is made and that the particulars given above are true and that the value to be received from the buyer/third party represents the export value^ contracted and declared above.
+    {% if we %}<s>I</s>/We undertake that <s>I</s>/we{% else %}I/<s>We</s> undertake that I/<s>we</s>{% endif %}
+    have delivered/ will deliver to the authorised dealer named above the foreign exchange / Indian Rupees representing the full value of the <s>goods/</s>services exported as above on or before <b>{{ fmt(realise_by) or ".........................." }}</b> (i.e. within the period of realisation stipulated by RBI from time to time) in the manner specified in the Regulations made under the Foreign Exchange Management Act, 1999.<br><br>
+    {% if we %}<s>I</s>/We{% else %}I/<s>We</s>{% endif %} also undertake to submit the documents pertaining to exports declared in this form, to the Authorised Dealer named above, as may be required under the Act.
+    <div class="sig"></div>
+    <table class="inner"><tr>
+      <td>Date: <span class="v">{{ date }}</span>{% if st.signatory_place %}<br>Place: <span class="v">{{ st.signatory_place }}</span>{% endif %}</td>
+      <td style="text-align:right">{% if we %}For {% endif %}<b>{{ st.legal_name }}</b><br><br><br>(Signature of Exporter){% if st.signatory_name %}<br>{{ st.signatory_name }}{% if st.signatory_designation %}, {{ st.signatory_designation }}{% endif %}{% endif %}</td>
+    </tr></table>
+  </td></tr>
+  <tr><td colspan="2" class="sec">5. Space for use of Specified Authority (Custom/SEZ/AD/STPI):</td></tr>
+  <tr><td colspan="2">Certified, on the basis of above declaration at 4, that the goods/services described above and the export value^ declared by the exporter in this form is as per the corresponding invoice/gist of invoices submitted and declared by the exporter.
+    <div style="height:44px"></div>
+    <table class="inner"><tr><td>Date:</td><td style="text-align:right">(Signature of Designated/Authorised officials of Custom /SEZ/ Authorised Dealer/STPI)</td></tr></table>
+  </td></tr>
+</table>
+<div class="foot">1. @ Strike out whichever is not applicable.<br>2. ^ If the full export value is not ascertainable at the time of export, the value which the exporter, having regard to the prevailing market conditions expects to receive on the sale of the goods in overseas market.<br>3. Export value may be indicated as nil in case the goods are sent without any consideration.</div>
 {% endautoescape %}
 </body></html>

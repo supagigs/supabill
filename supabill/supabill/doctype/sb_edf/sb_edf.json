@@ -49,6 +49,37 @@
    "label": "Form No. (from bank)"
   },
   {
+   "default": "Others",
+   "fieldname": "realisation_mode",
+   "fieldtype": "Select",
+   "label": "Mode of Realisation",
+   "options": "Others\nL/C\nBG"
+  },
+  {
+   "description": "Date you sign the EDF; today if empty",
+   "fieldname": "declaration_date",
+   "fieldtype": "Date",
+   "label": "Declaration Date"
+  },
+  {
+   "description": "From the invoices unless you change it",
+   "fieldname": "services_description",
+   "fieldtype": "Small Text",
+   "label": "Description of Services (page 1)"
+  },
+  {
+   "fieldname": "description_manual",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Description Set By User"
+  },
+  {
+   "fieldname": "realise_by_manual",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Realise-by Set By User"
+  },
+  {
    "fieldname": "due_date",
    "fieldtype": "Date",
    "in_list_view": 1,
@@ -56,10 +87,11 @@
    "read_only": 1
   },
   {
+   "description": "Latest invoice date + realisation period unless you change it",
    "fieldname": "realise_by",
    "fieldtype": "Date",
-   "label": "Realise By",
-   "read_only": 1
+   "label": "Payment Expected By (Realise By)",
+   "read_only": 0
   },
   {
    "fieldname": "filed_on",
@@ -100,7 +132,7 @@
  "issingle": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-11-10 22:00:00.000000",
+ "modified": "2026-11-30 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "SupaBill",
  "name": "SB EDF",

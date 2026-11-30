@@ -53,6 +53,14 @@
    "label": "PAN"
   },
   {
+   "default": "Company / firm / LLP",
+   "description": "The EDF declaration says \u201cWe\u201d for a company and \u201cI\u201d for an individual",
+   "fieldname": "exporter_type",
+   "fieldtype": "Select",
+   "label": "Exporter Type",
+   "options": "Company / firm / LLP\nIndividual / proprietor"
+  },
+  {
    "fieldname": "iec",
    "fieldtype": "Data",
    "label": "IEC"
@@ -175,6 +183,12 @@
    "fieldname": "ad_branch_address",
    "fieldtype": "Small Text",
    "label": "Branch Address"
+  },
+  {
+   "description": "Account where foreign payments arrive; only printed in the EDF cover letter",
+   "fieldname": "ad_account_number",
+   "fieldtype": "Data",
+   "label": "AD Account Number"
   },
   {
    "collapsible": 1,
@@ -311,7 +325,7 @@
  "issingle": 1,
  "istable": 0,
  "links": [],
- "modified": "2026-11-10 22:00:00.000000",
+ "modified": "2026-11-30 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "SupaBill",
  "name": "SupaBill Settings",
