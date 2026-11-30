@@ -245,6 +245,22 @@ def reopen(month: str) -> dict:
 	return _payload(doc)
 
 
+@frappe.whitelist(methods=["POST"])
+def delete_draft(month: str) -> dict:
+	"""Managers can delete a draft EDF (its saved edits go with it). Filed EDFs must be reopened first.
+	Opening the month again builds a fresh draft from the register."""
+	_require(manager=True)
+	month = _check_month(month)
+	name = frappe.db.get_value("SB EDF", {"month": month})
+	if not name:
+		frappe.throw(_("There is no saved EDF for this month"))
+	if frappe.db.get_value("SB EDF", name, "status") == "Filed":
+		frappe.throw(_("This EDF is filed. Reopen it first, then delete the draft."))
+	frappe.db.sql("update `tabSB Invoice` set edf=NULL where edf=%s", name)
+	frappe.delete_doc("SB EDF", name, ignore_permissions=True)
+	return {"deleted": name}
+
+
 def render_html(month: str) -> str:
 	d = get_or_create(month)
 	p = _payload(d)

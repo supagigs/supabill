@@ -44,7 +44,7 @@ class TestInvoiceImport(IntegrationTestCase):
 			if doc.docstatus == 1:
 				doc.cancel()
 			frappe.delete_doc("SB Invoice", name, force=True, ignore_permissions=True)
-		for c in frappe.get_all("SB Client", filters={"name": ("like", "Imported " + P + "%")}, pluck="name"):
+		for c in frappe.get_all("SB Client", filters={"name": ("like", "%" + P + "%")}, pluck="name"):
 			frappe.delete_doc("SB Client", c, force=True, ignore_permissions=True)
 		frappe.db.delete("SB Invoice Import", {"invoice_number": ("like", P + "%")})
 		frappe.db.commit()
@@ -84,9 +84,10 @@ class TestInvoiceImport(IntegrationTestCase):
 	def test_existing_number_update_skip_renumber(self):
 		name = frappe.get_doc("SB Invoice", frappe.get_all("SB Invoice", filters={"docstatus": 1}, pluck="name", limit=1)[0]).name
 		before = frappe.get_doc("SB Invoice", name)
-		rows = ii.review(ii.read_csv(_csv({**ROW, "invoice_number": name, "if_exists": "Update", "received_inr": "", "wallet_reference": "NEW-REF"},
+		rows = ii.review(ii.read_csv(_csv({**ROW, "invoice_number": name, "received_inr": "", "wallet_reference": "NEW-REF"},
 			{**ROW, "invoice_number": name}, {**ROW, "invoice_number": name})))["rows"]
-		self.assertEqual([r["action"] for r in rows], ["update", "skip", "skip"])
+		self.assertEqual([r["action"] for r in rows], ["skip", "skip", "skip"], "an existing number defaults to Skip")
+		rows[0]["action"] = "update"
 		self.assertTrue(all(any("more than once" in e for e in r["errors"]) for r in rows))
 		rows[2].update(action="renumber", invoice_number=P + "102")
 		out, st = self._run(rows)
@@ -184,3 +185,78 @@ SWIFT/BIC: CHASUS33"""
 		for fn, arg in ((api.review_csv, "/private/files/x.csv"), (api.review_files, ["/private/files/x.pdf"]), (api.run_import, [{"action": "skip"}])):
 			with self.assertRaises(frappe.PermissionError):
 				fn(arg)
+
+	# ---- the file shape that failed on staging (30 Nov): old 33-column template, "$1,972.42",
+	# day-first dates, new clients without address, SAC typos
+	USER_FILE = """Invoice Number,If Invoice Exists,Invoice Date,Due Date,Client,Create Client If Missing,Client Address,Client Country,Client Email,Attention,Currency,Amount Before Tax,Tax Treatment,Total As Printed,Description,SAC Code,HSN Code,Purpose Code,Wallet,Project,Milestone,Billing Period,CBIC Rate,Wallet Reference,Upwork Invoice,Upwork Account Holder,Received (INR),Bank Charges ($),Bank Charges (Rs),Payment Status,Invoice Status,IRM Number,EDPMS Status
+{p}023,,09-10-2026,09-10-2026,Matrix {p},,,,,,USD," $1,972.42 ",," $1,972.42 ",Technical Services,988313,,P0802,Test Wallet,,,Oct-26,96.2,,,,,,,,,,
+{p}024,,15-10-2026,15-10-2026,Madli {p},,,,,,USD," $1,118.00 ",," $1,118.00 ",Technical Services,988313,,P0802,Test Wallet,,,Oct-26,94.6,,,,,,,,,,
+{p}026,,31-10-2026,31-10-2026,Investor's {p},,,,,,USD," $4,200.00 ",," $4,200.00 ",Accounting Services,982222,,P1005,test wallet,,,Oct-26,94.36,,,,,,,,,,
+"""
+
+	def test_user_file_review(self):
+		if not frappe.db.exists("SB Tax Code", "SAC-998313"):
+			frappe.get_doc({"doctype": "SB Tax Code", "code_type": "SAC", "code": "998313", "description": "IT consulting"}).insert()
+		rev = ii.review(ii.read_csv(("\ufeff" + self.USER_FILE.format(p=P + "R")).encode()))  # own clients: the import test creates P ones
+		self.assertEqual(set(rev["ignored_columns"]), {"If Invoice Exists", "Create Client If Missing", "HSN Code", "Upwork Invoice",
+			"Upwork Account Holder", "Invoice Status", "IRM Number", "EDPMS Status"})
+		r = rev["rows"][0]
+		self.assertEqual((r["values"]["invoice_date"], r["values"]["due_date"], r["values"]["amount"], r["values"]["cbic_rate"], r["summary"]["total"]),
+			("2026-10-09", "2026-10-09", "1972.42", "96.2", 1972.42))
+		self.assertEqual(rev["rows"][2]["wallet"], "Test Wallet", "wallet name matched without case")
+		for row in rev["rows"]:
+			self.assertTrue(any("needs an address" in e for e in row["errors"]), ("errors", row["errors"]))
+			self.assertTrue(any("SAC code" in w for w in row["warnings"]), ("warnings", row["invoice_number"], row["warnings"]))
+			self.assertFalse(any("not a number" in e or "not a date" in e for e in row["errors"]))
+
+	def test_user_file_imports_after_fix(self):
+		rows = ii.review(ii.read_csv(self.USER_FILE.format(p=P).encode()))["rows"]
+		with self.assertRaises(frappe.ValidationError, msg="no address: refused at import too"):
+			api.run_import(rows)
+		rows[0]["client"] = "Acme Test"  # pick an existing client (has an address)
+		for r in rows[1:]:
+			r["values"]["client_address"] = "1 Lane, Austin, TX"  # or fill the address
+		out, st = self._run(rows)
+		self.assertEqual((st["status"], st["created"], st["failed"]), ("Success", 3, []), st)
+		inv = frappe.get_doc("SB Invoice", P + "026")
+		self.assertEqual((inv.grand_total, inv.cbic_rate, str(inv.invoice_date), inv.billing_period, inv.purpose_code, inv.docstatus),
+			(4200, 94.36, "2026-10-31", "Oct-26", "P1005", 1))
+		listed = [x.name for x in frappe.get_list("SB Invoice", filters={"name": ("like", P + "%"), "docstatus": 1})]
+		self.assertIn(P + "023", listed, "imported invoices show in the register query")
+
+	def test_blocked_data_import_is_reported(self):
+		import json
+		di = frappe.get_doc({"doctype": "Data Import", "reference_doctype": "SB Invoice Import",
+			"import_type": "Insert New Records", "status": "Pending",
+			"template_warnings": json.dumps([{"row": 2, "field": {"label": "Amount Before Tax"}, "message": "<b>x</b> is not a valid number"}])})
+		di.flags.ignore_mandatory = True
+		di.insert(ignore_permissions=True)
+		di.db_set({"status": "Pending", "template_warnings": di.template_warnings or json.dumps(
+			[{"row": 2, "field": {"label": "Amount Before Tax"}, "message": "<b>x</b> is not a valid number"}])})
+		st = api.import_status(di.name)
+		self.assertEqual((st["finished"], st["blocked"], st["created"]), (True, True, 0))
+		self.assertEqual(st["failed"][0], {"rows": [2], "message": "Amount Before Tax: x is not a valid number"})
+
+	def test_values_normalised_for_data_import(self):
+		rows = ii.review(ii.read_csv(_csv({**ROW, "invoice_number": P + "105", "amount": "$ 2,500.50", "cbic_rate": " 86.1234 ",
+			"received_inr": "2,10,000", "due_date": "30/04/2026"})))["rows"]
+		v = rows[0]["values"]
+		self.assertEqual((v["amount"], v["cbic_rate"], v["received_inr"], v["due_date"]), ("2500.50", "86.1234", "210000.00", "2026-04-30"))
+		out, st = self._run(rows)
+		self.assertEqual(st["created"], 1, st)
+		inv = frappe.get_doc("SB Invoice", P + "105")
+		self.assertEqual((inv.grand_total, inv.received_inr, inv.payment_terms_days), (2500.5, 210000, 15))
+
+	def test_more_review_errors(self):
+		rows = ii.review(ii.read_csv(_csv(
+			{**ROW, "invoice_number": P + "201", "due_date": "01/04/2026"},
+			{**ROW, "invoice_number": P + "202", "cbic_rate": "abc"},
+			{**ROW, "invoice_number": P + "203", "currency": "CHF", "cbic_rate": ""},
+			{**ROW, "invoice_number": P + "204", "payment_status": "paid"},
+			{**ROW, "invoice_number": P + "205", "tax_treatment": "VAT"})))["rows"]
+		msgs = [" ".join(r["errors"]) for r in rows]
+		self.assertIn("before the invoice date", msgs[0])
+		self.assertIn("is not a number", msgs[1])
+		self.assertIn("No CBIC rate", msgs[2])
+		self.assertIn("Payment status", msgs[3])
+		self.assertIn("Tax treatment", msgs[4])

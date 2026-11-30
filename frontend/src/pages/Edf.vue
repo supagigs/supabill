@@ -59,6 +59,15 @@ async function markFiled() {
     await loadMonths()
   } catch (e: any) { toast.error(e.message) } finally { busy.value = false }
 }
+function deleteDraft() {
+  dialog.confirm({
+    title: 'Delete this draft EDF?', message: 'Your saved edits for this month (form no., net realisable values, contracts, remarks) are removed. Opening the month again builds a fresh draft from the register.',
+    confirmLabel: 'Delete draft',
+    onConfirm: async () => {
+      try { await call('supabill.api.edf.delete_draft', { month: month.value }); toast.success('Draft deleted'); await loadMonths(); await loadEdf() } catch (e: any) { toast.error(e.message) }
+    },
+  } as any)
+}
 function reopen() {
   dialog.confirm({
     title: 'Reopen this EDF?', message: 'It goes back to draft and follows the register again. The filing date and reference are cleared.',
@@ -88,6 +97,7 @@ onMounted(async () => { try { await loadMonths() } catch (e: any) { toast.error(
       <Button label="PDF" icon-left="lucide-download" :disabled="!edf?.lines?.length" @click="download('pdf')" />
       <Button v-if="session.isManager && !filed" variant="solid" label="Mark as filed" :disabled="!edf?.lines?.length" @click="fileOpen = true" />
       <Button v-if="session.isManager && filed" label="Reopen" @click="reopen" />
+      <Button v-if="session.isManager && !filed && edf?.saved" theme="red" icon-left="lucide-trash-2" label="Delete draft" @click="deleteDraft" />
     </template>
 
     <div v-if="!months" class="flex justify-center py-20"><LoadingIndicator class="size-6" /></div>

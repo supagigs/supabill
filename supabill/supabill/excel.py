@@ -103,7 +103,7 @@ class Graph:
 				time.sleep(2**attempt)
 				continue
 			req_id = r.headers.get("request-id")
-			if r.status_code in (200, 201):
+			if r.status_code in (200, 201, 204):
 				return (r.json() if r.content else {}), req_id
 			if r.status_code == 401 and attempt == 0:
 				frappe.cache.delete_value(f"supabill:graph_token:{self.s.ms_client_id}")
@@ -288,6 +288,28 @@ def scheduled():
 	"""Every 5 minutes: retry failed pushes, then read back if the interval has passed."""
 	retry_failed()
 	pull()
+
+
+def delete_row(name: str) -> str:
+	"""Removes the table row holding this invoice number and shifts the stored row numbers below it.
+	Returns a message; raises SyncError when Excel can't be reached (the caller decides what to do)."""
+	s = frappe.get_doc("SupaBill Settings")
+	if not s.excel_enabled:
+		return "Excel sync is off — nothing removed from the workbook"
+	g = Graph(s)
+	header, rows, first_data_row = g.header_and_rows()
+	_check_header(header)
+	inv_col = header.index("Original Invoice Number")
+	idx = next((i for i, r in enumerate(rows) if str(r[inv_col]).strip() == name), None)
+	if idx is None:
+		_log("Skipped", "Push", "Delete: invoice not found in the workbook", invoice=name)
+		return "Not in the workbook"
+	_, req = g.call("DELETE", f"{g.table()}/rows/itemAt(index={idx})")
+	sheet_row = first_data_row + idx
+	frappe.db.sql("""update `tabSB Invoice` set excel_row = excel_row - 1
+		where excel_row > %s and name != %s""", (sheet_row, name))
+	_log("Success", "Push", f"Deleted row {sheet_row} (invoice deleted in SupaBill)", invoice=name, request_id=req)
+	return f"Removed row {sheet_row} from the workbook"
 
 
 def push_register_update(name: str):
