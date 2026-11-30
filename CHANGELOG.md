@@ -6,6 +6,10 @@
 - **Delete a cancelled invoice** (managers): removes its PDF/DOCX files and its Excel row. If it was the latest number issued, the next invoice reuses that number; otherwise the counter stays. Not allowed while the invoice is in a filed EDF. Frappe keeps a copy under Deleted Document.
 - **Delete a draft EDF** (managers). Filed EDFs must be reopened first. Opening the month again builds a fresh draft.
 
+## 1.0.0 — 30 Nov 2026
+- Version set to **1.0.0**. Includes everything in the release candidates below (1.0.0rc1 to 1.3.0rc1): invoices, sales register, Excel sync, CBIC rates, EDF filing and realisation tracker, wallet import, invoice import.
+- `pyproject.toml`: added `[tool.bench.frappe-dependencies]` (`frappe >=16.0.0,<17.0.0`) so bench checks the Frappe version before installing.
+
 ## 1.3.0rc1 — 10 Nov 2026
 - **Import invoices** (managers) on the Sales register, same approach and rules as Import wallet:
   - **From PDF / Word files** — several files at once, one invoice per file. Values are found by the words printed next to them (Invoice No, Invoice Date, Due Date, Bill To, Total Due, Sub Total, Currency, Purpose Code, SAC, LUT/IGST/CGST, bank details). No OCR or AI; scanned files are reported as not read.
