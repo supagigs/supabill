@@ -1,6 +1,6 @@
 # SupaBill — release manifest
 
-- **Version:** 1.3.0rc1 (release candidate)
+- **Version:** 1.0.0
 - **Repository:** https://github.com/supagigs/supabill (branch `main`)
 - **Compatibility:** Frappe v16 (tested 16.55.2 and 16.56.0), Python 3.14, Node 24+, MariaDB 10.6+, Redis. No ERPNext dependency.
 - **Python dependency:** docxtpl 0.20.x (pulls python-docx). **Optional system package:** LibreOffice (exact PDFs).
