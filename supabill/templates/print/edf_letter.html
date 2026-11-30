@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>EDF cover letter {{ month }}</title>
+<style>
+  body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; color: #000; font-size: 12px; line-height: 1.55; margin: 0; }
+  p { margin: 0 0 12px; }
+  table { border-collapse: collapse; width: 100%; margin: 4px 0 12px; font-size: 11px; }
+  td, th { border: 1px solid #999; padding: 3px 6px; text-align: left; }
+  .num { text-align: right; }
+</style></head>
+<body>
+{% autoescape true %}
+{% set st = settings %}
+<p>Date: {{ today }}</p>
+<p>To,<br>The Branch Manager / Trade Desk<br>{{ st.ad_bank_name }}{% if st.ad_branch_address %}<br>{{ st.ad_branch_address }}{% endif %}</p>
+<p><b>Subject: Submission of Export Declaration Form (EDF) for export of services, {{ month_label }}</b></p>
+<p>Dear Sir / Madam,</p>
+<p>{{ "We" if st.is_company else "I" }}, <b>{{ st.legal_name }}</b>
+({% if st.pan %}PAN {{ st.pan }}{% endif %}{% if st.iec %}, IEC {{ st.iec }}{% endif %}{% if st.ad_code %}, AD code {{ st.ad_code }}{% endif %}{% if st.ad_account_number %}, account no. {{ st.ad_account_number }}{% endif %}),
+submit the Export Declaration Form for services exported in {{ month_label }}, as required under the Foreign Exchange Management (Export of Goods and Services) Regulations.</p>
+<p>The EDF covers <b>{{ lines|length }} invoice(s)</b> totalling <b>{{ currency_summary }}</b> (about &#8377;{{ inr(total_inr) }}):</p>
+<table>
+  <tr><th>#</th><th>Invoice</th><th>Date</th><th>Client</th><th>Country</th><th class="num">Amount</th></tr>
+  {% for l in lines %}<tr><td>{{ loop.index }}</td><td>{{ l.invoice }}</td><td>{{ fmt(l.invoice_date) }}</td><td>{{ l.client_name }}</td><td>{{ l.country }}</td><td class="num">{{ l.currency }} {{ money(l.net_realisable_value) }}</td></tr>{% endfor %}
+</table>
+<p>Enclosed:<br>1. Signed Export Declaration Form (2 pages)<br>2. Copies of the invoices listed in Part 2B of the EDF<br>3. FIRA / payment advice, for any invoice already paid</p>
+<p>Kindly enter the EDF in EDPMS and acknowledge receipt.</p>
+<p>Thanking you,<br>Yours faithfully,</p>
+<p style="margin-top:44px">{% if st.is_company %}For {{ st.legal_name }}<br><br>{{ st.signatory_name or "Authorised Signatory" }}{% if st.signatory_designation %}, {{ st.signatory_designation }}{% endif %}{% else %}{{ st.legal_name }}{% endif %}{% if st.signatory_place %}<br>Place: {{ st.signatory_place }}{% endif %}</p>
+{% endautoescape %}
+</body></html>

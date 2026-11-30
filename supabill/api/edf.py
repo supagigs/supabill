@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 
 import frappe
 from frappe import _
@@ -16,7 +17,8 @@ from frappe.utils import add_days, add_months, cint, date_diff, flt, formatdate,
 from supabill.api.session import user_access
 from supabill.supabill.doctype.sb_invoice.sb_invoice import realisation_months
 
-EDITABLE_HEADER = ("export_type", "exporter_category", "form_no")
+EDITABLE_HEADER = ("export_type", "exporter_category", "form_no", "realisation_mode", "declaration_date",
+	"services_description", "realise_by")
 EDITABLE_LINE = ("net_realisable_value", "contract", "remarks")
 DUE_DAYS = 30  # after month-end
 
@@ -91,7 +93,11 @@ def refresh(doc) -> None:
 def _totals(doc):
 	doc.due_date = due_date(doc.month)
 	dates = [getdate(l.invoice_date) for l in doc.lines if l.invoice_date]
-	doc.realise_by = add_months(min(dates), realisation_months()) if dates else None
+	if not doc.realise_by_manual:  # latest invoice date + realisation period, unless the user set it
+		doc.realise_by = add_months(max(dates), realisation_months()) if dates else None
+	if not doc.description_manual:
+		descs = list(dict.fromkeys(l.description for l in doc.lines if l.description))
+		doc.services_description = "; ".join(descs)[:1000]
 	doc.invoice_count = len(doc.lines)
 	doc.total_inr = flt(sum(flt(l.amount_inr) for l in doc.lines), 2)
 
@@ -120,8 +126,44 @@ def _settings():
 		"gstin": s.gstin or "", "pan": s.pan or "", "iec": s.iec or "",
 		"ad_bank_name": s.ad_bank_name or "", "ad_code": s.ad_code or "", "ad_branch_address": s.ad_branch_address or "",
 		"signatory_name": s.signatory_name or "", "signatory_designation": s.signatory_designation or "",
-		"signatory_place": s.signatory_place or "",
+		"signatory_place": s.signatory_place or "", "ad_account_number": s.ad_account_number or "",
+		"is_company": (s.exporter_type or "Company / firm / LLP").startswith("Company"),
+		"exporter_type": s.exporter_type or "Company / firm / LLP",
 	}
+
+
+# Format checks for the identifiers printed on the EDF (banks reject forms with wrong ones)
+PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
+IEC_RE = re.compile(r"^[A-Z0-9]{10}$")
+GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$")
+AD_RE = re.compile(r"^([0-9]{7}|[0-9]{14})$")
+SAC_RE = re.compile(r"^99[0-9]{4}$")
+_GCH = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def gstin_ok(g: str) -> bool:
+	"""GSTIN check digit (mod 36)."""
+	if not GSTIN_RE.match(g or ""):
+		return False
+	total = 0
+	for i, ch in enumerate(g[:14]):
+		pr = _GCH.index(ch) * (2 if i % 2 else 1)
+		total += pr // 36 + pr % 36
+	return _GCH[(36 - total % 36) % 36] == g[14]
+
+
+def field_problems(st: dict) -> list[str]:
+	out = []
+	pan, iec, gstin, ad = (str(st.get(k) or "").strip().upper() for k in ("pan", "iec", "gstin", "ad_code"))
+	if pan and not PAN_RE.match(pan):
+		out.append("PAN looks wrong: 5 letters, 4 numbers, 1 letter (e.g. ABCDE1234F) — Settings → Company")
+	if iec and iec != "NA" and not IEC_RE.match(iec):
+		out.append("IEC looks wrong: exactly 10 letters/numbers — Settings → Company")
+	if gstin and not gstin_ok(gstin):
+		out.append("GSTIN looks wrong (format or check digit) — Settings → Company")
+	if ad and not AD_RE.match(ad):
+		out.append("AD code is usually a 7 or 14 digit number (not the IFSC) — Settings → AD bank")
+	return out
 
 
 def _missing(doc, st) -> list[str]:
@@ -137,6 +179,13 @@ def _missing(doc, st) -> list[str]:
 			out.append(f"Address for {l.client_name} ({l.invoice})")
 		if not l.sac_code:
 			out.append(f"SAC code on {l.invoice}")
+		elif not SAC_RE.match(l.sac_code.strip()):
+			out.append(f"SAC code {l.sac_code} on {l.invoice} looks wrong: services SAC codes are 6 digits starting with 99")
+		if flt(l.net_realisable_value) > flt(l.amount) + 0.005:
+			out.append(f"{l.invoice}: amount you will receive is more than the invoice amount")
+		if l.currency != "INR" and not flt(l.amount_inr):
+			out.append(f"{l.invoice}: no exchange rate (CBIC rate) on the invoice")
+	out += field_problems(st)
 	return out
 
 
@@ -149,6 +198,11 @@ def _payload(doc) -> dict:
 		"exporter_category": doc.exporter_category or "Others", "form_no": doc.form_no or "",
 		"due_date": str(doc.due_date or due_date(doc.month)), "realise_by": str(doc.realise_by) if doc.realise_by else None,
 		"days_left": date_diff(doc.due_date or due_date(doc.month), today()),
+		"realisation_mode": doc.realisation_mode or "Others",
+		"declaration_date": str(doc.declaration_date) if doc.declaration_date else None,
+		"services_description": doc.services_description or "",
+		"realise_by_manual": cint(doc.realise_by_manual), "description_manual": cint(doc.description_manual),
+		"by_currency": _by_currency(doc),
 		"lines": [{k: (str(v) if k == "invoice_date" and v else v) for k, v in l.as_dict().items()
 			if k in ("invoice", "client_name", "address", "country", "invoice_date", "currency", "amount", "amount_inr",
 				"net_realisable_value", "contract", "description", "sac_code", "remarks")} for l in doc.lines],
@@ -158,6 +212,16 @@ def _payload(doc) -> dict:
 		"wallets": sorted({(l.remarks or "").replace("Collected via ", "") for l in doc.lines if (l.remarks or "").startswith("Collected via ")}),
 	})
 	return d
+
+
+def _by_currency(doc) -> list[dict]:
+	"""Invoice and net realisable totals per currency (2B totals and the cover letter)."""
+	out: dict[str, dict] = {}
+	for l in doc.lines:
+		t = out.setdefault(l.currency, {"currency": l.currency, "amount": 0.0, "net": 0.0})
+		t["amount"] += flt(l.amount)
+		t["net"] += flt(l.net_realisable_value)
+	return [{**t, "amount": flt(t["amount"], 2), "net": flt(t["net"], 2)} for t in out.values()]
 
 
 # ---------------- whitelisted ----------------
@@ -201,7 +265,16 @@ def save_edf(month: str, values=None, lines=None) -> dict:
 		frappe.throw(_("This EDF is filed. Reopen it to make changes."))
 	for k in EDITABLE_HEADER:
 		if k in values:
-			doc.set(k, values[k])
+			v = values[k]
+			if k in ("declaration_date", "realise_by"):
+				v = getdate(v) if v else None
+			if k == "realisation_mode" and v not in ("Others", "L/C", "BG"):
+				frappe.throw(_("Mode of realisation must be Others, L/C or BG"))
+			doc.set(k, v)
+	if "realise_by" in values:
+		doc.realise_by_manual = 1 if values["realise_by"] else 0  # empty = back to automatic
+	if "services_description" in values:
+		doc.description_manual = 1 if (values["services_description"] or "").strip() else 0
 	by_inv = {l.invoice: l for l in doc.lines}
 	for row in lines:
 		l = by_inv.get(row.get("invoice"))
@@ -215,6 +288,7 @@ def save_edf(month: str, values=None, lines=None) -> dict:
 					if v < 0 or v > flt(l.amount) * 1.0001:
 						frappe.throw(_("Net realisable value for {0} must be between 0 and the invoice amount").format(l.invoice))
 				l.set(k, v)
+	_totals(doc)  # automatic realise-by / description follow the latest edits
 	doc.save()
 	return _payload(doc)
 
@@ -261,24 +335,118 @@ def delete_draft(month: str) -> dict:
 	return {"deleted": name}
 
 
-def render_html(month: str) -> str:
+def _context(month: str) -> dict:
 	d = get_or_create(month)
 	p = _payload(d)
-	p["date"] = formatdate(d.filed_on or today(), "d MMM yyyy")
-	p["fmt"] = lambda x: formatdate(x, "d MMM yyyy") if x else ""
+	p["date"] = formatdate(p["declaration_date"] or today(), "dd-MM-yyyy")
+	p["fmt"] = lambda x: formatdate(x, "dd-MM-yyyy") if x else ""
+	p["money"] = lambda n: f"{flt(n):,.2f}"
+	p["inr"] = lambda n: _inr(n)
+	p["month_label"] = formatdate(f"{month}-01", "MMMM yyyy")
 	p["is_software"] = p["export_type"] == "Service — software"
 	p["categories"] = ["Custom (DTA units)", "SEZ", "100% EOU", "Warehouse export", "Others"]
-	return frappe.render_template("supabill/templates/print/edf.html", p)
+	lines = p["lines"]
+	clients = list(dict.fromkeys((l["client_name"], l["address"]) for l in lines))
+	p["consignee"] = (f"{clients[0][0]}, {clients[0][1]}" if clients[0][1] else clients[0][0]) if len(clients) == 1 else (
+		"As per Part 2B (multiple recipients)" if clients else "")
+	p["country_text"] = p["countries"][0] if len(p["countries"]) == 1 else ("As per Part 2B" if p["countries"] else "")
+	p["currency_summary"] = " + ".join(f"{t['currency']} {t['net']:,.2f}" for t in p["by_currency"])
+	return p
+
+
+def _inr(n) -> str:
+	"""Indian digit grouping, e.g. 12,34,567.89."""
+	n = flt(n, 2)
+	whole, frac = f"{abs(n):.2f}".split(".")
+	head, tail = whole[:-3], whole[-3:]
+	while len(head) > 2:
+		tail = head[-2:] + "," + tail
+		head = head[:-2]
+	out = (head + "," + tail) if head else tail
+	return ("-" if n < 0 else "") + out + "." + frac
+
+
+def render_html(month: str) -> str:
+	return frappe.render_template("supabill/templates/print/edf.html", _context(month))
+
+
+def render_letter(month: str) -> str:
+	return frappe.render_template("supabill/templates/print/edf_letter.html", {**_context(month), "today": formatdate(today(), "dd-MM-yyyy")})
+
+
+def email_text(month: str) -> str:
+	p = _context(month)
+	st = p["settings"]
+	we = "We" if st["is_company"] else "I"
+	lines = "\n".join(f"{i}. {l['invoice']} dated {p['fmt'](l['invoice_date'])}, {l['client_name']} ({l['country']}), "
+		f"{l['currency']} {flt(l['net_realisable_value']):,.2f}" for i, l in enumerate(p["lines"], 1))
+	ids = ", ".join(x for x in (f"PAN {st['pan']}" if st["pan"] else "", f"IEC {st['iec']}" if st["iec"] else "",
+		f"AD code {st['ad_code']}" if st["ad_code"] else "", f"account no. {st['ad_account_number']}" if st["ad_account_number"] else "") if x)
+	return (f"Subject: Export Declaration Form (EDF) for export of services, {p['month_label']}\n\n"
+		f"Dear Sir / Madam,\n\n"
+		f"{we}, {st['legal_name']}{' (' + ids + ')' if ids else ''}, submit the Export Declaration Form for services exported in "
+		f"{p['month_label']}. It covers {len(p['lines'])} invoice(s) totalling {p['currency_summary']} (about ₹{_inr(p['total_inr'])}).\n\n"
+		f"Invoices:\n{lines}\n\n"
+		f"Attached: the signed EDF and copies of the invoices. Kindly enter the EDF in EDPMS and acknowledge receipt.\n\n"
+		f"Thanking you,\n{st['signatory_name'] or st['legal_name']}"
+		f"{chr(10) + st['signatory_designation'] if st['signatory_designation'] else ''}{chr(10) + st['legal_name'] if st['is_company'] else ''}\n")
+
+
+def _ics(name: str, lines: list[str]) -> bytes:
+	stamp = frappe.utils.now_datetime().strftime("%Y%m%dT%H%M%S")
+	esc = lambda t: t.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;").replace("\n", "\\n")  # noqa: E731
+	body = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SupaBill//EDF//EN", "BEGIN:VEVENT",
+		f"UID:{frappe.generate_hash(length=16)}@supabill", f"DTSTAMP:{stamp}"]
+	for l in lines:
+		k, _sep, v = l.partition(":")
+		body.append(f"{k}:{esc(v)}" if k in ("SUMMARY", "DESCRIPTION") else l)
+	body += ["END:VEVENT", "END:VCALENDAR"]
+	return ("\r\n".join(body) + "\r\n").encode()
+
+
+def ics_due(month: str) -> bytes:
+	d = getdate(due_date(month))
+	return _ics("due", [f"DTSTART;VALUE=DATE:{d:%Y%m%d}", f"DTEND;VALUE=DATE:{add_days(d, 1):%Y%m%d}",
+		f"SUMMARY:EDF for {formatdate(month + '-01', 'MMMM yyyy')} due today",
+		"DESCRIPTION:Submit the Export Declaration Form to the AD bank (prepared in SupaBill → EDF filing).",
+		"BEGIN:VALARM", "TRIGGER:-P3D", "ACTION:DISPLAY", "DESCRIPTION:EDF due in 3 days", "END:VALARM"])
+
+
+def ics_monthly() -> bytes:
+	t = getdate(today())
+	first = getdate(f"{t.year}-{t.month:02d}-05")
+	if t.day > 5:
+		first = add_months(first, 1)
+	return _ics("monthly", [f"DTSTART;VALUE=DATE:{first:%Y%m%d}", f"DTEND;VALUE=DATE:{add_days(first, 1):%Y%m%d}",
+		"RRULE:FREQ=MONTHLY;BYMONTHDAY=5", "SUMMARY:Prepare last month's EDF (due 30 days after month-end)",
+		"DESCRIPTION:Open SupaBill → EDF filing, check last month's invoices, download the PDF and submit it to the bank."])
+
+
+@frappe.whitelist()
+def get_email_text(month: str) -> str:
+	_require()
+	return email_text(_check_month(month))
 
 
 @frappe.whitelist()
 def download(month: str, fmt: str = "pdf"):
 	_require()
 	month = _check_month(month)
-	if fmt == "pdf":
+	if fmt in ("pdf", "letter"):
 		from frappe.utils.pdf import get_pdf
-		data = get_pdf(render_html(month), {"page-size": "A4", "orientation": "Portrait", "margin-top": "10mm",
-			"margin-bottom": "10mm", "margin-left": "10mm", "margin-right": "10mm"})
+		html = render_html(month) if fmt == "pdf" else render_letter(month)
+		data = get_pdf(html, {"page-size": "A4", "orientation": "Portrait", "margin-top": "10mm",
+			"margin-bottom": "10mm", "margin-left": "10mm" if fmt == "pdf" else "20mm", "margin-right": "10mm" if fmt == "pdf" else "20mm"})
+		if fmt == "letter":
+			frappe.local.response.filename = f"EDF_cover_letter_{month}.pdf"
+			frappe.local.response.filecontent = data
+			frappe.local.response.type = "download"
+			return
+	elif fmt in ("ics_due", "ics_monthly"):
+		frappe.local.response.filename = f"EDF_due_{month}.ics" if fmt == "ics_due" else "EDF_monthly_reminder.ics"
+		frappe.local.response.filecontent = ics_due(month) if fmt == "ics_due" else ics_monthly()
+		frappe.local.response.type = "download"
+		return
 	elif fmt == "csv":
 		p = _payload(get_or_create(month))
 		st = p["settings"]
@@ -297,7 +465,7 @@ def download(month: str, fmt: str = "pdf"):
 				l["sac_code"], l["remarks"] or ""])
 		data = ("﻿" + buf.getvalue()).encode()
 	else:
-		frappe.throw(_("Format must be pdf or csv"))
+		frappe.throw(_("Format must be pdf, letter, csv, ics_due or ics_monthly"))
 	frappe.local.response.filename = f"EDF_{month}.{fmt}"
 	frappe.local.response.filecontent = data
 	frappe.local.response.type = "download"

@@ -141,6 +141,8 @@ onMounted(load)
           <FormControl class="sm:col-span-2" label="Branch address" v-model="s.ad_branch_address" />
           <FormControl label="Authorised signatory" v-model="s.signatory_name" /><FormControl label="Designation" v-model="s.signatory_designation" />
           <FormControl label="Place" v-model="s.signatory_place" />
+          <FormControl type="select" label="Exporter type (EDF wording)" v-model="s.exporter_type" :options="['Company / firm / LLP', 'Individual / proprietor']" />
+          <FormControl label="AD account number (cover letter only)" v-model="s.ad_account_number" />
           <FormControl type="number" label="Realisation period (months)" v-model="s.realisation_months" description="RBI period for realising export proceeds" />
         </div>
       </section>

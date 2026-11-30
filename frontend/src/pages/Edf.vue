@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { Button, Dialog, FormControl, LoadingIndicator, toast, dialog } from 'frappe-ui'
+import { Button, Dialog, Dropdown, FormControl, LoadingIndicator, toast, dialog } from 'frappe-ui'
 import PageFrame from '@/components/PageFrame.vue'
 import { call } from '@/api'
 import { fmtDate, inr, money, today } from '@/format'
@@ -77,7 +77,21 @@ function reopen() {
     },
   } as any)
 }
-function download(fmt: 'pdf' | 'csv') {
+const MODES = ['Others', 'L/C', 'BG']
+async function copyEmail() {
+  try {
+    const text = await call('supabill.api.edf.get_email_text', { month: month.value }, { get: true })
+    await navigator.clipboard.writeText(text)
+    toast.success('Email text copied — paste it into your email to the bank')
+  } catch (e: any) { toast.error(e.message || 'Could not copy') }
+}
+const submitOptions = [
+  { label: 'Cover letter (PDF)', icon: 'lucide-file-text', onClick: () => download('letter') },
+  { label: 'Copy email text', icon: 'lucide-mail', onClick: copyEmail },
+  { label: 'Due-date reminder (.ics)', icon: 'lucide-calendar', onClick: () => download('ics_due') },
+  { label: 'Monthly reminder (.ics)', icon: 'lucide-calendar-clock', onClick: () => download('ics_monthly') },
+]
+function download(fmt: 'pdf' | 'csv' | 'letter' | 'ics_due' | 'ics_monthly') {
   window.open(`/api/method/supabill.api.edf.download?month=${month.value}&fmt=${fmt}`, '_blank')
 }
 const totalAmt = computed(() => {
@@ -95,6 +109,7 @@ onMounted(async () => { try { await loadMonths() } catch (e: any) { toast.error(
     <template #actions>
       <Button label="CSV" icon-left="lucide-sheet" :disabled="!edf?.lines?.length" @click="download('csv')" />
       <Button label="PDF" icon-left="lucide-download" :disabled="!edf?.lines?.length" @click="download('pdf')" />
+      <Dropdown v-if="edf?.lines?.length" :options="submitOptions" align="end" :button="{ label: 'Submit to bank', iconLeft: 'lucide-send' }" />
       <Button v-if="session.isManager && !filed" variant="solid" label="Mark as filed" :disabled="!edf?.lines?.length" @click="fileOpen = true" />
       <Button v-if="session.isManager && filed" label="Reopen" @click="reopen" />
       <Button v-if="session.isManager && !filed && edf?.saved" theme="red" icon-left="lucide-trash-2" label="Delete draft" @click="deleteDraft" />
@@ -137,6 +152,15 @@ onMounted(async () => { try { await loadMonths() } catch (e: any) { toast.error(
           <div class="w-56"><FormControl type="select" label="Type of export" :model-value="edf.export_type" :options="TYPES" :disabled="filed" @update:model-value="(v: string) => save({ export_type: v })" /></div>
           <div class="w-56"><FormControl type="select" label="Category of exporter" :model-value="edf.exporter_category" :options="CATS" :disabled="filed" @update:model-value="(v: string) => save({ exporter_category: v })" /></div>
           <div class="w-44"><FormControl label="Form No. (from bank)" :model-value="edf.form_no" placeholder="optional" @change="(e: any) => save({ form_no: e.target.value })" /></div>
+          <div class="w-40"><FormControl type="select" label="Mode of realisation" :model-value="edf.realisation_mode" :options="MODES" :disabled="filed" @update:model-value="(v: string) => save({ realisation_mode: v })" /></div>
+          <div class="w-44"><FormControl type="date" label="Payment expected by" :model-value="edf.realise_by" :disabled="filed"
+            :description="edf.realise_by_manual ? 'Set by you — clear to use the automatic date' : 'Latest invoice + realisation period'"
+            @update:model-value="(v: string) => (v || '') !== (edf.realise_by || '') && save({ realise_by: v || '' })" /></div>
+          <div class="w-44"><FormControl type="date" label="Declaration date" :model-value="edf.declaration_date" :disabled="filed" description="Date you sign; today if empty"
+            @update:model-value="(v: string) => (v || '') !== (edf.declaration_date || '') && save({ declaration_date: v || '' })" /></div>
+          <div class="min-w-72 flex-1"><FormControl label="Description of services (page 1)" :model-value="edf.services_description" :disabled="filed"
+            :description="edf.description_manual ? 'Set by you — clear to use the invoices' : 'From the invoices'"
+            @change="(e: any) => save({ services_description: e.target.value })" /></div>
         </div>
 
         <div v-if="!edf.lines.length" class="sb-card py-10 text-center text-p-sm text-ink-gray-5">No export invoices dated in this month yet.</div>

@@ -50,7 +50,7 @@ Edits here are written back to Excel; edits your team makes in Excel come back h
 1. Pick the month. The banner shows the due date (30 days after month-end) and how many days are left.
 2. Fix anything listed under **Fill in before filing** (AD code, branch address, signatory, client country or address).
 3. Choose the type of export and category of exporter. In the table, lower the **net realisable value** where a wallet deducts fees, and add a contract number or remarks if needed. The amount, client and SAC come from the invoice.
-4. Download the **PDF** (A4 portrait) or CSV and submit it to the bank.
+4. Check the month fields — **mode of realisation**, **payment expected by** (latest invoice + realisation period unless you change it), **declaration date** and the page-1 **description**. Download the **PDF** (A4 portrait) or CSV. **Submit to bank** gives a cover letter (PDF), email text to copy, and calendar reminders for the due date and every month.
 5. A manager can **Delete draft** to throw away a draft's saved edits; opening the month again builds a fresh draft. Filed EDFs must be reopened first.
 6. A manager presses **Mark as filed** and adds the bank or EDPMS reference. The form is then frozen and each invoice is linked to it. **Reopen** puts it back to draft.
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — EDF aligned with the reference EDF tool (30 Nov 2026)
+- **EDF layout** follows the RBI Annex as the reference tool prints it: Form No / Consignee / Country of destination ("As per Part 2B" for several), 2B with grouped *Details of Invoice* columns and totals per currency, ₹ value @ rate in Remarks, Section 3 with the AD stamp box, page break before Section 3, footnotes.
+- **We / I** declaration wording from Settings → Exporter type (Company / firm / LLP or Individual / proprietor).
+- **Month fields**: mode of realisation (Others, L/C, BG — the AD name/code is printed for L/C and BG), payment expected by (latest invoice date + realisation period, or your own date), declaration date (today if empty), page-1 description of services (from the invoices, or your own text).
+- **Checks** before filing: PAN, IEC, GSTIN (with check digit), AD code (7 or 14 digits), SAC codes (6 digits starting 99), net realisable value above the invoice, missing exchange rate.
+- **Submit to bank**: cover letter (PDF), email text to copy, due-date and monthly reminders (.ics). Settings: AD account number (cover letter only).
+
 ## Unreleased — 30 Nov 2026
 - **Fix: bulk invoice import (CSV) finished with HTTP 200 but no invoices.** Values such as "$1,972.42" reached Frappe Data Import, which stopped the run before importing (status back to Pending with warnings) while SupaBill kept waiting. Now: every value is normalised before Data Import (plain numbers, ISO dates); a run stopped by Data Import is reported with its reasons; problems are shown in full under each row in the review; missing client addresses and missing CBIC rates are caught in the review (they used to fail only at import); unknown SAC codes are flagged as warnings.
 - **Invoice import template cleaned up**: 24 columns (required, invoice details, client details, payment fields). Removed: If Invoice Exists and Create Client If Missing (chosen in the review), Total As Printed, HSN Code, Upwork Invoice, Upwork Account Holder, Invoice Status, IRM Number, EDPMS Status. Files using the old template still work; unused columns are listed as ignored.
