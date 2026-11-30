@@ -21,28 +21,36 @@ from frappe.utils import cint, date_diff, flt, getdate
 from supabill.supabill import wallet_import as wi
 from supabill.supabill.doctype.sb_invoice.sb_invoice import REGISTER_FIELDS
 
-COLUMNS = [
-	("invoice_number", "Invoice Number"), ("if_exists", "If Invoice Exists"), ("invoice_date", "Invoice Date"),
-	("due_date", "Due Date"), ("client", "Client"), ("create_client", "Create Client If Missing"),
-	("client_address", "Client Address"), ("client_country", "Client Country"), ("client_email", "Client Email"),
-	("attention", "Attention"), ("currency", "Currency"), ("amount", "Amount Before Tax"),
-	("tax_treatment", "Tax Treatment"), ("total", "Total As Printed"), ("description", "Description"),
-	("sac_code", "SAC Code"), ("hsn_code", "HSN Code"), ("purpose_code", "Purpose Code"), ("wallet", "Wallet"),
-	("project", "Project"), ("milestone", "Milestone"), ("billing_period", "Billing Period"),
-	("cbic_rate", "CBIC Rate"), ("wallet_reference", "Wallet Reference"), ("upwork_invoice", "Upwork Invoice"),
-	("upwork_account_holder", "Upwork Account Holder"), ("received_inr", "Received (INR)"),
+# Columns in the CSV template, in order: required first, then the optional groups.
+TEMPLATE_COLUMNS = [
+	# required
+	("invoice_number", "Invoice Number"), ("invoice_date", "Invoice Date"), ("client", "Client"),
+	("currency", "Currency"), ("amount", "Amount Before Tax"), ("wallet", "Wallet"),
+	# invoice details
+	("due_date", "Due Date"), ("tax_treatment", "Tax Treatment"), ("description", "Description"),
+	("sac_code", "SAC Code"), ("purpose_code", "Purpose Code"), ("project", "Project"),
+	("milestone", "Milestone"), ("billing_period", "Billing Period"),
+	# client details (used only when a new client is created)
+	("client_address", "Client Address"), ("client_country", "Client Country"),
+	("client_email", "Client Email"), ("attention", "Attention"),
+	# payment fields
+	("cbic_rate", "CBIC Rate"), ("wallet_reference", "Wallet Reference"), ("received_inr", "Received (INR)"),
 	("bank_charges_usd", "Bank Charges ($)"), ("bank_charges_inr", "Bank Charges (Rs)"),
-	("payment_status", "Payment Status"), ("invoice_status", "Invoice Status"), ("irm_number", "IRM Number"),
-	("edpms_status", "EDPMS Status"), ("bank_details", "Bank Details As Printed"),
+	("payment_status", "Payment Status"),
 ]
-TEMPLATE_COLUMNS = [c for c in COLUMNS if c[0] != "bank_details"]
+REQUIRED = ("invoice_number", "invoice_date", "client", "currency", "amount", "wallet")
+# Set by SupaBill from the review (not typed by the user)
+INTERNAL = [("if_exists", "If Invoice Exists"), ("create_client", "Create Client If Missing"),
+	("bank_details", "Bank Details As Printed")]
+COLUMNS = TEMPLATE_COLUMNS + INTERNAL
 HIDDEN = [("source_file", "Source File")]  # set by PDF/Word imports only
+# Older templates had these; they are read for the review only and otherwise ignored
+LEGACY = {"totalasprinted": "total"}
 MAX_ROWS = 500
 MAX_FILES = 50
 TAXES = {"lut": "Export under LUT", "export under lut": "Export under LUT", "igst": "IGST 18%", "igst 18%": "IGST 18%",
 	"cgst": "CGST + SGST 9+9", "cgst + sgst": "CGST + SGST 9+9", "cgst + sgst 9+9": "CGST + SGST 9+9"}
 PAY = {"pending": "Pending", "partially received": "Partially received", "partial": "Partially received", "received": "Received"}
-INV_STATUS = {"raised": "Raised", "sent": "Sent"}
 NUM_FIELDS = ("received_inr", "bank_charges_usd", "bank_charges_inr")
 
 
@@ -61,16 +69,18 @@ def read_csv(content: bytes | str) -> list[dict]:
 	rows = list(csv.reader(io.StringIO(text)))
 	if not rows:
 		frappe.throw(_("The file is empty"))
-	by = {_norm(label): f for f, label in COLUMNS} | {_norm(f): f for f, _l in COLUMNS}
+	by = {_norm(label): f for f, label in TEMPLATE_COLUMNS} | {_norm(f): f for f, _l in TEMPLATE_COLUMNS} | LEGACY
 	header = [by.get(_norm(h)) for h in rows[0]]
 	if "invoice_number" not in header:
 		frappe.throw(_("The file has no “Invoice Number” column. Download the template and keep its header row."))
+	ignored = [h.strip() for h, f in zip(rows[0], header) if h.strip() and not f]
 	out = []
 	for i, r in enumerate(rows[1:], start=2):
 		if not any(c.strip() for c in r):
 			continue
 		row = {f: (r[j].strip() if j < len(r) else "") for j, f in enumerate(header) if f}
 		row["row"] = i
+		row["_ignored"] = ignored
 		out.append(row)
 	if len(out) > MAX_ROWS:
 		frappe.throw(_("At most {0} invoices per file").format(MAX_ROWS))
@@ -151,8 +161,10 @@ def match_wallet(name: str, bank_details: str, wallets: dict) -> str | None:
 
 def review(rows: list[dict]) -> dict:
 	clients = {n.lower(): n for n in frappe.get_all("SB Client", pluck="name")}
+	with_address = set(frappe.get_all("SB Client", filters={"address": ("is", "set")}, pluck="name"))
 	existing = set(frappe.get_all("SB Invoice", filters={"docstatus": ("<", 2)}, pluck="name"))
 	wallets = _wallets()
+	sac_codes = set(frappe.get_all("SB Tax Code", filters={"code_type": "SAC"}, pluck="code"))
 	counts: dict[str, int] = {}
 	for r in rows:
 		k = (r.get("invoice_number") or "").strip().lower()
@@ -181,42 +193,79 @@ def review(rows: list[dict]) -> dict:
 		client = clients.get(v["client"].strip().lower()) if v["client"].strip() else None
 		if not v["client"].strip():
 			errors.append(_("Client is missing"))
-		elif not client and not (v["client_address"] or "").strip():
-			warnings.append(_("New client has no address — add one in the file or pick an existing client"))
+		else:
+			err = address_problem(client, v["client_label"] if "client_label" in v else v["client"].strip(), v["client_address"], with_address)
+			if err:
+				errors.append(err)
 		wallet = match_wallet(v["wallet"], v["bank_details"], wallets)
 		if not wallet:
 			errors.append(_("Choose the wallet (none matched “{0}”)").format(v["wallet"] or _("the bank details")))
 		country = _country(v["client_country"]) if v["client_country"] else None
 		if v["client_country"] and not country:
 			warnings.append(_("Country “{0}” is not recognised and will be left blank").format(v["client_country"]))
-		total = parse_amount(v["total"])
+		total = parse_amount(r.get("total"))
+		if r.get("total") and total is None:
+			warnings.append(_("Printed total “{0}” is not a number and was not checked").format(r.get("total")))
 		if amount and total and tax:
 			rate = {"Export under LUT": 0, "IGST 18%": 0.18, "CGST + SGST 9+9": 0.18}[tax]
 			if abs(round(amount * (1 + rate), 2) - total) > 0.05:
 				warnings.append(_("Printed total {0} differs from the calculated {1}").format(f"{total:,.2f}", f"{amount * (1 + rate):,.2f}"))
-		for f in NUM_FIELDS:
-			if v[f] and parse_amount(v[f]) is None:
-				errors.append(_("{0} is not a number").format(dict(COLUMNS)[f]))
+		labels = dict(COLUMNS)
+		for f in (*NUM_FIELDS, "cbic_rate"):
+			if v[f].strip():
+				n = parse_amount(v[f])
+				if n is None or n < 0:
+					errors.append(_("{0} “{1}” is not a number").format(labels[f], v[f]))
+				else:
+					v[f] = f"{n:.4f}".rstrip("0").rstrip(".") if f == "cbic_rate" else f"{n:.2f}"
+		if currency and currency != "INR" and not v["cbic_rate"].strip() and date:
+			from supabill.supabill import calc
+			stored, since = calc.cbic_rate_for(date, currency)
+			if stored:
+				warnings.append(_("No CBIC rate in the file — using the {0} rate {1} notified from {2}").format(currency, stored, since))
+			else:
+				errors.append(_("No CBIC rate: add it in the CBIC Rate column, or add the {0} rate for {1} in Settings").format(currency, date))
+		due = parse_date(v["due_date"]) if v["due_date"].strip() else None
+		if v["due_date"].strip() and not due:
+			errors.append(_("Due date “{0}” is not a date").format(v["due_date"]))
+		elif due and date and due < date:
+			errors.append(_("Due date is before the invoice date"))
+		v["due_date"] = str(due) if due else ""
+		sac = v["sac_code"].strip()
+		if sac and sac_codes and sac not in sac_codes:
+			warnings.append(_("SAC code {0} is not in your SAC/HSN list — check it (e.g. 998313, 998222)").format(sac))
 		if v["payment_status"] and v["payment_status"].strip().lower() not in PAY:
 			errors.append(_("Payment status must be Pending, Partially received or Received"))
+		elif v["payment_status"]:
+			v["payment_status"] = PAY[v["payment_status"].strip().lower()]
 		exists = number in existing
-		action = ("update" if (v["if_exists"] or "").lower() == "update" else "skip") if exists else "create"
+		action = "skip" if exists else "create"
 		v.update({"invoice_number": number, "invoice_date": str(date) if date else v["invoice_date"],
 			"amount": f"{amount:.2f}" if amount else v["amount"], "currency": currency, "tax_treatment": tax or v["tax_treatment"],
 			"client_country": country or "", "wallet": wallet or ""})
-		out.append({"row": r.get("row"), "file": r.get("file"), "invoice_number": number, "original": number,
+		out.append({"row": r.get("row"), "file": r.get("file"), "ignored_columns": r.get("_ignored") or [], "invoice_number": number, "original": number,
 			"status": "exists" if exists else "new", "action": action, "client": client or "",
 			"client_label": v["client"].strip(), "new_client": not client, "wallet": wallet or "",
 			"errors": errors, "warnings": warnings, "values": v,
 			"summary": {"date": v["invoice_date"], "amount": amount, "currency": currency, "tax": tax, "total": total}})
-	return {"rows": out, "existing_numbers": sorted(existing), "clients": sorted(clients.values()), "wallets": sorted(wallets)}
+	ignored = sorted({c for r in rows for c in (r.get("_ignored") or [])})
+	return {"rows": out, "ignored_columns": ignored, "clients_with_address": sorted(with_address), "existing_numbers": sorted(existing), "clients": sorted(clients.values()), "wallets": sorted(wallets)}
+
+
+def address_problem(client: str | None, label: str, file_address: str, with_address: set) -> str | None:
+	"""Every invoice needs a bill-to address: from the file, or from the existing client."""
+	if (file_address or "").strip():
+		return None
+	if client:
+		return None if client in with_address else _("Client {0} has no address — add it under Clients or in the Client Address column").format(client)
+	return _("New client {0} needs an address — fill Client Address or pick an existing client").format(label)
 
 
 # ---------------- apply (from Data Import) ----------------
 
 def _register_values(doc) -> dict:
 	out = {}
-	for f in ("wallet_reference", "upwork_invoice", "upwork_account_holder", "irm_number"):
+	for f in ("wallet_reference",):
 		if (doc.get(f) or "").strip():
 			out[f] = doc.get(f).strip()
 	for f in NUM_FIELDS:
@@ -225,10 +274,6 @@ def _register_values(doc) -> dict:
 			out[f] = n
 	if (doc.payment_status or "").strip():
 		out["payment_status"] = PAY[doc.payment_status.strip().lower()]
-	if (doc.invoice_status or "").strip().lower() in INV_STATUS:
-		out["invoice_status"] = INV_STATUS[doc.invoice_status.strip().lower()]
-	if (doc.edpms_status or "").strip().title() in ("Open", "Closed"):
-		out["edpms_status"] = doc.edpms_status.strip().title()
 	if (doc.description or "").strip():
 		out["register_description"] = doc.description.strip()[:140]
 	return {k: v for k, v in out.items() if k in REGISTER_FIELDS}
@@ -292,7 +337,7 @@ def apply_row(doc) -> None:
 	if flt(doc.cbic_rate) > 0:
 		inv.cbic_rate, inv.cbic_rate_source = flt(doc.cbic_rate), "Manual"
 	inv.append("items", {"description": (doc.description or doc.project or _("Imported invoice")).strip(),
-		"sac_code": doc.sac_code, "hsn_code": doc.hsn_code, "qty": 1, "rate": flt(doc.amount, 2)})
+		"sac_code": doc.sac_code, "qty": 1, "rate": flt(doc.amount, 2)})
 	inv.update(_register_values(doc))
 	inv.insert()
 	inv.submit()
@@ -319,7 +364,6 @@ LABELS = {
 	"purpose_code": r"purpose\s*code",
 	"subtotal": r"sub\s*-?\s*total|amount\s*before\s*tax|taxable\s*(?:value|amount)",
 	"total": r"total\s*due|grand\s*total|total\s*amount|amount\s*due|balance\s*due|invoice\s*total|total\s*payable",
-	"upwork_invoice": r"upwork\s*invoice",
 	"billing_period": r"billing\s*period|service\s*period|period",
 	"email": r"e-?mail",
 	"attention": r"attn\.?|attention|contact\s*person",
@@ -435,7 +479,6 @@ def extract(text: str) -> dict:
 	rate = {"Export under LUT": 0, "IGST 18%": 0.18, "CGST + SGST 9+9": 0.18}.get(tax, 0)
 	amount = sub or (round(total / (1 + rate), 2) if total else None)
 	put("amount", f"{amount:.2f}" if amount else None, "Amount" if sub else "Amount (from total)")
-	put("upwork_invoice", _after_label(nonblank, LABELS["upwork_invoice"]), "Upwork invoice")
 
 	# Bill-to block: name on the first line, address until contact lines or the next heading
 	for i, l in enumerate(nonblank):

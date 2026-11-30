@@ -75,13 +75,29 @@ function recompute() {
 function cancelInvoice(row: Row) {
   dialog.confirm({
     title: `Cancel ${row.name}?`,
-    message: 'The invoice stays in the register marked Cancelled. This cannot be undone.',
+    message: 'The invoice stays in the register marked Cancelled. A manager can then delete it; if it is the latest number, the number is reused.',
     confirmLabel: 'Cancel invoice',
     theme: 'red',
     onConfirm: async () => {
       try {
         await call('supabill.api.invoice.cancel_invoice', { name: row.name })
         toast.success(`${row.name} cancelled`)
+        load()
+      } catch (e: any) { toast.error(e.message) }
+    },
+  } as any)
+}
+
+function deleteInvoice(row: Row) {
+  dialog.confirm({
+    title: `Delete ${row.name}?`,
+    message: 'The cancelled invoice is removed from SupaBill with its PDF/DOCX files and its row in the Excel workbook. If it is the latest number issued, the next new invoice reuses this number. This cannot be undone.',
+    confirmLabel: 'Delete invoice',
+    theme: 'red',
+    onConfirm: async () => {
+      try {
+        const out = await call('supabill.api.invoice.delete_invoice', { name: row.name })
+        toast.success(out.number_reused ? `${row.name} deleted — the next invoice will be ${out.next_number}` : `${row.name} deleted — next number stays ${out.next_number}`)
         load()
       } catch (e: any) { toast.error(e.message) }
     },
@@ -201,6 +217,7 @@ onMounted(async () => {
                 <span class="mx-1 text-ink-gray-3">·</span>
                 <a class="sb-link" :href="`/api/method/supabill.api.output.download?name=${encodeURIComponent(r.name)}&fmt=docx`">DOCX</a>
                 <template v-if="session.isManager && r.docstatus === 1"><span class="mx-1 text-ink-gray-3">·</span><button type="button" class="sb-link !text-ink-red-5" @click="cancelInvoice(r)">Cancel</button></template>
+                <template v-if="session.isManager && r.docstatus === 2"><span class="mx-1 text-ink-gray-3">·</span><button type="button" class="sb-link !text-ink-red-5" :aria-label="`Delete ${r.name}`" @click="deleteInvoice(r)">Delete</button></template>
               </td>
             </tr>
             <tr v-if="!rows.length"><td :colspan="COLS.length" class="py-10 text-center text-ink-gray-5">No invoices match these filters</td></tr>

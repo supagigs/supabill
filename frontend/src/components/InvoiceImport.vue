@@ -19,6 +19,8 @@ const step = ref<'upload' | 'review' | 'running' | 'done'>('upload')
 const busy = ref(false)
 const rows = ref<Row[]>([])
 const unread = ref<{ file: string; message: string }[]>([])
+const ignored = ref<string[]>([])
+const withAddress = ref<Set<string>>(new Set())
 const numbers = ref<Set<string>>(new Set())
 const clients = ref<string[]>([])
 const wallets = ref<string[]>([])
@@ -42,6 +44,8 @@ function load(r: any, names: Record<string, string> = {}) {
   wallets.value = r.wallets
   rows.value = r.rows.map((x: any) => ({ ...x, original: x.invoice_number }))
   unread.value = r.unread || []
+  ignored.value = r.ignored_columns || []
+  withAddress.value = new Set(r.clients_with_address || [])
   if (!rows.value.length) { toast.error(unread.value.length ? 'None of the files could be read' : 'The file has no invoice rows'); return }
   step.value = 'review'
 }
@@ -80,6 +84,13 @@ function choices(r: Row): { value: Action; label: string }[] {
 }
 const NUMBER_ERR = /more than once|Invoice number/i
 const WALLET_ERR = /wallet/i
+const ADDRESS_ERR = /address/i
+/** Mirrors the server rule: a bill-to address from the file, or from the chosen existing client. */
+function addressProblem(r: Row): string {
+  if ((r.values.client_address || '').trim()) return ''
+  if (r.client) return withAddress.value.has(r.client) ? '' : `Client ${r.client} has no address — add it under Clients or in the Client Address column`
+  return `New client ${r.client_label} needs an address — fill Client Address or pick an existing client`
+}
 function problem(r: Row): string {
   if (r.action === 'skip') return ''
   const n = r.invoice_number.trim()
@@ -89,7 +100,7 @@ function problem(r: Row): string {
   if (exists(r)) return 'This number exists — choose Update, Skip or another number'
   if (!r.wallet) return 'Choose the wallet'
   if (!r.client && !r.client_label) return 'Choose a client'
-  return r.errors.filter((e) => !NUMBER_ERR.test(e) && !WALLET_ERR.test(e))[0] || ''
+  return addressProblem(r) || r.errors.filter((e) => !NUMBER_ERR.test(e) && !WALLET_ERR.test(e) && !ADDRESS_ERR.test(e))[0] || ''
 }
 const blocking = computed(() => rows.value.filter((r) => problem(r)).length)
 const summary = computed(() => {
@@ -97,9 +108,11 @@ const summary = computed(() => {
   for (const r of rows.value) c[r.action === 'renumber' ? 'create' : r.action]++
   return c
 })
-function note(r: Row) {
-  if (r.action === 'update') return 'Only register fields (wallet ref, received, charges, statuses) change; blank cells keep current values'
-  return r.warnings[0] || (r.found ? `Found: ${r.found.join(', ')}` : '')
+/** Optional notes shown under the row (never block the import). */
+function messages(r: Row): string[] {
+  if (r.action === 'skip') return []
+  if (r.action === 'update') return ['Only register fields (wallet ref, received, bank charges, payment status) change; blank cells keep current values']
+  return [...r.warnings, ...(r.found ? [`Found in the file: ${r.found.join(', ')}`] : [])]
 }
 
 async function start() {
@@ -116,7 +129,7 @@ async function start() {
       if (st.finished) { result.value = { ...st, skipped: st.skipped + out.skipped }; break }
       await new Promise((res) => setTimeout(res, 1500))
     }
-    if (!result.value) throw new Error('The import is still running. Refresh the register in a minute.')
+    if (!result.value) throw new Error('The import has not started after 5 minutes. The background worker may be stopped — ask your administrator to check it, then refresh the register.')
     step.value = 'done'
     emit('done')
   } catch (err: any) { toast.error(err.message); if (step.value === 'running') step.value = 'review' } finally { busy.value = false }
@@ -130,7 +143,7 @@ const title = computed(() => (props.mode === 'csv' ? 'Import invoices from CSV' 
     <div v-if="step === 'upload'" class="grid gap-4 text-p-sm">
       <ol v-if="mode === 'csv'" class="list-decimal space-y-1 pl-5 text-ink-gray-7">
         <li>Download the template and fill one row per invoice. Keep the header row.</li>
-        <li>Required: <b>Invoice Number, Invoice Date, Client, Currency, Amount Before Tax, Wallet</b>. Numeric dates are day first (15/04/2026). Tax Treatment: Export under LUT (default), IGST 18% or CGST + SGST 9+9.</li>
+        <li>Required: <b>Invoice Number, Invoice Date, Client, Currency, Amount Before Tax, Wallet</b> (the wallet name as in Wallets &amp; banks). Optional: invoice details, client details (used only for a new client) and payment fields. Dates are day first (15/04/2026). Amounts may include $ and commas. Tax Treatment: Export under LUT (default), IGST 18% or CGST + SGST 9+9.</li>
         <li>Upload it. You review every row and choose what happens to numbers that already exist before anything is saved.</li>
       </ol>
       <ol v-else class="list-decimal space-y-1 pl-5 text-ink-gray-7">
@@ -155,6 +168,9 @@ const title = computed(() => (props.mode === 'csv' ? 'Import invoices from CSV' 
         <span class="sb-pill sb-mute">{{ summary.skip }} skip</span>
         <span v-if="blocking" class="sb-pill sb-bad">{{ blocking }} to fix</span>
       </div>
+      <div v-if="ignored.length" class="rounded-4 border border-outline-gray-2 bg-surface-gray-1 p-2 text-xs text-ink-gray-7">
+        Columns not used and ignored: {{ ignored.join(', ') }}
+      </div>
       <div v-if="unread.length" class="rounded-4 border border-outline-red-2 bg-surface-red-1 p-2 text-xs text-ink-red-6">
         Not read: <span v-for="u in unread" :key="u.file" class="mr-2"><b>{{ u.file }}</b> — {{ u.message }}</span>
       </div>
@@ -162,9 +178,10 @@ const title = computed(() => (props.mode === 'csv' ? 'Import invoices from CSV' 
         <table class="sb-table min-w-[1150px]">
           <thead class="sticky top-0 z-10 bg-surface-base"><tr>
             <th class="pl-3">{{ mode === 'csv' ? 'Row' : 'File' }}</th><th>Invoice no.</th><th>In SupaBill</th><th>What to do</th>
-            <th>Date</th><th>Client</th><th>Wallet</th><th class="sb-num">Amount</th><th>Tax</th><th></th></tr></thead>
+            <th>Date</th><th>Client</th><th>Wallet</th><th class="sb-num">Amount</th><th>Tax</th></tr></thead>
           <tbody>
-            <tr v-for="r in rows" :key="r.row" :class="{ 'opacity-60': r.action === 'skip' }">
+            <template v-for="r in rows" :key="r.row">
+            <tr :class="{ 'opacity-60': r.action === 'skip' }">
               <td class="max-w-40 truncate pl-3 text-ink-gray-5" :title="r.file || ''">{{ r.file || r.row }}</td>
               <td><input class="cell w-40" :value="r.invoice_number" :aria-label="`Invoice number, ${r.file || 'row ' + r.row}`" @input="(e: any) => setNumber(r, e.target.value)" /></td>
               <td><span class="sb-pill" :class="exists(r) ? 'sb-warn' : 'sb-ok'">{{ exists(r) ? 'Exists' : 'New' }}</span></td>
@@ -186,8 +203,15 @@ const title = computed(() => (props.mode === 'csv' ? 'Import invoices from CSV' 
               </td>
               <td class="sb-num whitespace-nowrap">{{ r.summary.amount ? money(r.summary.amount, r.summary.currency || 'USD') : '—' }}</td>
               <td class="whitespace-nowrap text-xs">{{ r.summary.tax || '—' }}</td>
-              <td class="max-w-80 text-xs" :class="problem(r) ? 'text-ink-red-5' : r.warnings.length && r.action !== 'update' ? 'text-ink-amber-6' : 'text-ink-gray-5'">{{ problem(r) || note(r) }}</td>
             </tr>
+            <tr v-if="problem(r) || messages(r).length" class="msg-row">
+              <td></td>
+              <td colspan="8" class="pb-2 pt-0 text-xs">
+                <div v-if="problem(r)" class="font-medium text-ink-red-6">✕ {{ problem(r) }}</div>
+                <div v-for="m in messages(r)" :key="m" class="text-ink-amber-7">! {{ m }}</div>
+              </td>
+            </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -207,12 +231,14 @@ const title = computed(() => (props.mode === 'csv' ? 'Import invoices from CSV' 
         <span v-if="result.failed.length" class="sb-pill sb-bad">{{ result.failed.length }} failed</span>
       </div>
       <ul v-if="result.invoices.length" class="max-h-48 list-disc overflow-auto pl-5"><li v-for="w in result.invoices" :key="w.invoice_number">{{ w.invoice_number }} — {{ w.result }}</li></ul>
-      <ul v-if="result.failed.length" class="list-disc pl-5 text-ink-red-6"><li v-for="(f, i) in result.failed" :key="i">{{ f.message }}</li></ul>
+      <p v-if="result.blocked" class="font-medium text-ink-red-6">Nothing was imported — Frappe's Data Import stopped the file because of these problems:</p>
+      <ul v-if="result.failed.length" class="list-disc pl-5 text-ink-red-6"><li v-for="(f, i) in result.failed" :key="i"><span v-if="f.rows?.length">Row {{ f.rows.join(', ') }}: </span>{{ f.message }}</li></ul>
       <div class="flex justify-end gap-2"><Button label="Import more" @click="reset" /><Button variant="solid" label="Done" @click="open = false" /></div>
     </div>
   </Dialog>
 </template>
 
 <style scoped>
+.msg-row td { border-top: 0; }
 .cell { @apply h-7 py-0 leading-7 rounded-3 border border-outline-gray-2 bg-transparent px-1.5 text-p-sm text-ink-gray-8 focus:border-outline-gray-4 focus:outline-none disabled:opacity-50; }
 </style>

@@ -102,6 +102,7 @@ def run_import(rows) -> dict:
 	existing = set(frappe.get_all("SB Invoice", pluck="name"))
 	wallets = set(frappe.get_all("SB Wallet", pluck="name"))
 	clients = {n.lower() for n in frappe.get_all("SB Client", pluck="name")}
+	with_address = set(frappe.get_all("SB Client", filters={"address": ("is", "set")}, pluck="name"))
 	seen, out_rows, skipped, drop = set(), [], 0, []
 	cols = ii.COLUMNS + ii.HIDDEN
 	for r in rows:
@@ -131,6 +132,9 @@ def run_import(rows) -> dict:
 			if wallet not in wallets:
 				frappe.throw(_("{0}: choose a wallet").format(ref))
 			client = (r.get("client") or "").strip()
+			problem = ii.address_problem(client or None, v["client"].strip(), v["client_address"], with_address)
+			if problem:
+				frappe.throw(f"{ref}: {problem}")
 			if client:
 				if client.lower() not in clients:
 					frappe.throw(_("{0}: client {1} does not exist").format(ref, client))
@@ -141,6 +145,19 @@ def run_import(rows) -> dict:
 				v["create_client"] = "1"
 			v["wallet"] = wallet
 		v.update(invoice_number=number, if_exists="Update" if action == "update" else "Skip")
+		# Data Import only accepts plain values: numbers like 1234.56 and ISO dates
+		for f in ("amount", "cbic_rate", *ii.NUM_FIELDS):
+			if v.get(f, "").strip():
+				n = ii.parse_amount(v[f])
+				if n is None:
+					frappe.throw(_("{0}: {1} “{2}” is not a number").format(ref, dict(cols)[f], v[f]))
+				v[f] = repr(round(n, 4))
+		for f in ("invoice_date", "due_date"):
+			if v.get(f, "").strip():
+				d = ii.parse_date(v[f])
+				if not d:
+					frappe.throw(_("{0}: {1} “{2}” is not a date").format(ref, dict(cols)[f], v[f]))
+				v[f] = str(d)
 		out_rows.append(v)
 	for url in drop:
 		ii._drop_source(frappe._dict(source_file=url))
@@ -179,6 +196,20 @@ def import_status(data_import: str) -> dict:
 			msgs = [frappe.utils.strip_html(m.get("message") if isinstance(m, dict) else str(m)) for m in json.loads(l.messages or "[]")]
 			failed.append({"rows": json.loads(l.row_indexes or "[]"), "message": " ".join(msgs) or _("Could not import this row")})
 	rows = [done[l.docname] for l in logs if l.success and l.docname in done]
+	# Frappe stops a run before importing anything when its own checks warn about the file:
+	# the status goes back to Pending with the warnings saved. Report that instead of waiting forever.
+	blocked = []
+	if di.status == "Pending" and di.template_warnings:
+		for w in json.loads(di.template_warnings or "[]"):
+			row = w.get("row")
+			label = (w.get("field") or {}).get("label") or ""
+			blocked.append({"rows": [row] if row else [], "message": frappe.utils.strip_html(
+				f"{label}: {w.get('message', '')}" if label else w.get("message", ""))})
+	if blocked:
+		return {"status": "Blocked", "finished": True, "created": 0, "updated": 0, "skipped": 0, "invoices": [],
+			"failed": blocked, "blocked": True}
+	if di.status == "Error" and not logs:
+		failed.append({"rows": [], "message": _("The import stopped with an error. A System Manager can see it under Error Log ({0}).").format(di.name)})
 	return {
 		"status": di.status, "finished": di.status in ("Success", "Partial Success", "Error", "Timed Out"),
 		"created": sum(r.result == "Created" for r in rows), "updated": sum(r.result == "Updated" for r in rows),

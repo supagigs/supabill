@@ -179,6 +179,51 @@ def cancel_invoice(name: str, reason: str | None = None) -> dict:
 	return {"name": doc.name, "docstatus": doc.docstatus}
 
 
+@frappe.whitelist(methods=["POST"])
+def delete_invoice(name: str) -> dict:
+	"""Deletes a cancelled invoice: its Excel row and files go too. If it was the latest number issued,
+	the next new invoice reuses that number; otherwise the counter stays (numbers never go out of order)."""
+	_require_access(manager=True)
+	doc = frappe.get_doc("SB Invoice", name)
+	if doc.docstatus != 2:
+		frappe.throw(_("Only cancelled invoices can be deleted. Cancel {0} first.").format(name))
+	if doc.edf and frappe.db.get_value("SB EDF", doc.edf, "status") == "Filed":
+		frappe.throw(_("{0} is in the filed EDF {1}. Reopen that EDF first.").format(name, doc.edf))
+
+	from supabill.supabill import calc, excel
+
+	excel_msg = None
+	if doc.excel_row or doc.excel_sync_status == "Synced":
+		try:
+			excel_msg = excel.delete_row(name)
+		except excel.SyncError as e:
+			frappe.throw(_("Could not remove the Excel row, so nothing was deleted: {0}").format(e),
+				title=_("Excel not reachable"))
+
+	files = frappe.get_all("File", filters={"attached_to_doctype": "SB Invoice", "attached_to_name": name}, pluck="name")
+	for f in files:
+		frappe.delete_doc("File", f, ignore_permissions=True)
+
+	# reuse the number only if it is the latest one issued (lock the counter row first)
+	s = frappe.get_doc("SupaBill Settings")
+	frappe.db.sql("""select value from `tabSingles` where doctype='SupaBill Settings'
+		and field='next_invoice_number' for update""")
+	nxt = cint(frappe.db.get_single_value("SupaBill Settings", "next_invoice_number"))
+	reused = (not doc.imported and nxt > 1
+		and calc.format_invoice_number(s.invoice_prefix, nxt - 1, s.number_digits) == name)
+
+	frappe.db.sql("update `tabSB Invoice` set amended_from=NULL where amended_from=%s", name)
+	# a draft EDF drops the line (it is rebuilt from the register); sync logs keep the number as history
+	for edf in frappe.get_all("SB EDF Line", filters={"invoice": name}, pluck="parent", distinct=True):
+		frappe.db.delete("SB EDF Line", {"parent": edf, "invoice": name})
+	frappe.delete_doc("SB Invoice", name, ignore_permissions=True, force=True)
+	if reused:
+		frappe.db.set_single_value("SupaBill Settings", "next_invoice_number", nxt - 1)
+	# Frappe keeps a copy under Deleted Document (desk) as the audit record
+	return {"name": name, "number_reused": reused, "files_deleted": len(files), "excel": excel_msg,
+		"next_number": calc.format_invoice_number(s.invoice_prefix, nxt - 1 if reused else nxt, s.number_digits)}
+
+
 @frappe.whitelist()
 def list_register(filters=None, search: str | None = None, limit: int = 500, start: int = 0) -> dict:
 	"""Register rows plus totals. Filters: month (YYYY-MM), client, wallet, payment_state."""

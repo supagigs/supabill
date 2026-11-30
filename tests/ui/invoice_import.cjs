@@ -63,7 +63,7 @@ const TAG = 'UIIMP' + Date.now().toString(36).toUpperCase();
   // ---- CSV
   const tpl = await c.request.get(BASE + '/api/method/supabill.api.invoice_import.download_template');
   const header = (await tpl.text()).replace(/^﻿/, '').trim();
-  check('CSV template downloads', tpl.ok() && header.startsWith('Invoice Number,If Invoice Exists,Invoice Date'));
+  check('CSV template downloads', tpl.ok() && header.startsWith('Invoice Number,Invoice Date,Client,Currency,Amount Before Tax,Wallet') && !/Upwork|HSN|EDPMS|IRM|Total As Printed|If Invoice Exists/.test(header));
   const cols = header.split(',');
   const line = (o) => cols.map((h) => { const v = o[h] || ''; return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',');
   const base = { 'Invoice Date': '15/04/2026', Currency: 'USD', 'Amount Before Tax': '750', Wallet: src.wallet, 'CBIC Rate': '85.25', Description: 'Imported by UI test', 'SAC Code': '998313' };

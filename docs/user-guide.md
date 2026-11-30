@@ -51,7 +51,8 @@ Edits here are written back to Excel; edits your team makes in Excel come back h
 2. Fix anything listed under **Fill in before filing** (AD code, branch address, signatory, client country or address).
 3. Choose the type of export and category of exporter. In the table, lower the **net realisable value** where a wallet deducts fees, and add a contract number or remarks if needed. The amount, client and SAC come from the invoice.
 4. Download the **PDF** (A4 portrait) or CSV and submit it to the bank.
-5. A manager presses **Mark as filed** and adds the bank or EDPMS reference. The form is then frozen and each invoice is linked to it. **Reopen** puts it back to draft.
+5. A manager can **Delete draft** to throw away a draft's saved edits; opening the month again builds a fresh draft. Filed EDFs must be reopened first.
+6. A manager presses **Mark as filed** and adds the bank or EDPMS reference. The form is then frozen and each invoice is linked to it. **Reopen** puts it back to draft.
 
 A draft follows the register: new or cancelled invoices in that month are added or dropped automatically, and your edits are kept.
 
@@ -64,11 +65,15 @@ Lists every export invoice until its EDPMS entry is closed, soonest deadline fir
 **Import invoices** (top right of the register) adds earlier invoices to the register.
 
 - **From PDF / Word files** — choose one or more invoice PDFs or .docx files, one invoice per file. SupaBill looks for the words printed next to each value — *Invoice No*, *Invoice Date*, *Due Date*, *Bill To*, *Sub Total*, *Total Due*, *Currency*, *Purpose Code*, the SAC code, *LUT* / *IGST* / *CGST*, and the bank details — and reads the value beside or below them. No OCR or AI is used, so scanned (image) files are listed as *not read*. Numeric dates are read day first (15/04/2026).
-- **From CSV** — download the template and fill one row per invoice. Required: Invoice Number, Invoice Date, Client, Currency, Amount Before Tax, Wallet.
+- **From CSV** — download the template and fill one row per invoice. Required: Invoice Number, Invoice Date, Client, Currency, Amount Before Tax, Wallet (the name as in Wallets & banks). Optional: Due Date, Tax Treatment, Description, SAC Code, Purpose Code, Project, Milestone, Billing Period; Client Address, Client Country, Client Email, Attention (used only for a new client); CBIC Rate, Wallet Reference, Received (INR), Bank Charges ($), Bank Charges (Rs), Payment Status. Amounts may include $ and commas; dates are day first. Every invoice needs a bill-to address: fill Client Address for a new client, or pick an existing client in the review.
 
 In the review, every row shows what was found. For each row you can change the **invoice number**, choose **Create**, **Skip**, **Update register fields** (for a number that already exists — only wallet ref, received, charges and statuses change; blank cells keep current values) or **Import with a new number**, pick the **client** (an existing one, or *Create new* from the details on the invoice) and the **wallet** (matched automatically by the account number printed on the invoice). The import stays blocked until every row is resolved.
 
 Imported invoices keep their own number (your next invoice number is unchanged), are locked like generated ones, are marked *Imported*, keep the original file (Download PDF/DOCX returns it), and are added to the Excel workbook when Excel sync is on. The import runs through Frappe's Data Import.
+
+### Delete a cancelled invoice (managers)
+
+In the register, a cancelled invoice has **Delete**. It removes the invoice, its PDF/DOCX files and its row in the Excel workbook. If it was the latest number issued (e.g. you cancel and delete 031 while the next number is 032), the next new invoice gets 031 again; if later numbers already exist, the number is not reused, so invoices never go out of order. An invoice in a filed EDF can't be deleted until that EDF is reopened.
 
 ## Clients
 

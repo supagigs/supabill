@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — 30 Nov 2026
+- **Fix: bulk invoice import (CSV) finished with HTTP 200 but no invoices.** Values such as "$1,972.42" reached Frappe Data Import, which stopped the run before importing (status back to Pending with warnings) while SupaBill kept waiting. Now: every value is normalised before Data Import (plain numbers, ISO dates); a run stopped by Data Import is reported with its reasons; problems are shown in full under each row in the review; missing client addresses and missing CBIC rates are caught in the review (they used to fail only at import); unknown SAC codes are flagged as warnings.
+- **Invoice import template cleaned up**: 24 columns (required, invoice details, client details, payment fields). Removed: If Invoice Exists and Create Client If Missing (chosen in the review), Total As Printed, HSN Code, Upwork Invoice, Upwork Account Holder, Invoice Status, IRM Number, EDPMS Status. Files using the old template still work; unused columns are listed as ignored.
+- **Delete a cancelled invoice** (managers): removes its PDF/DOCX files and its Excel row. If it was the latest number issued, the next invoice reuses that number; otherwise the counter stays. Not allowed while the invoice is in a filed EDF. Frappe keeps a copy under Deleted Document.
+- **Delete a draft EDF** (managers). Filed EDFs must be reopened first. Opening the month again builds a fresh draft.
+
 ## 1.3.0rc1 — 10 Nov 2026
 - **Import invoices** (managers) on the Sales register, same approach and rules as Import wallet:
   - **From PDF / Word files** — several files at once, one invoice per file. Values are found by the words printed next to them (Invoice No, Invoice Date, Due Date, Bill To, Total Due, Sub Total, Currency, Purpose Code, SAC, LUT/IGST/CGST, bank details). No OCR or AI; scanned files are reported as not read.
