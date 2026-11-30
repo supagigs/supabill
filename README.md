@@ -38,6 +38,8 @@ Optional: `sudo apt install libreoffice-writer` (Linux) or `brew install --cask 
 cd apps/supabill/frontend && yarn install && yarn dev    # Vite dev server, proxies to bench on :8000
 bench --site <test-site> run-tests --app supabill        # backend tests
 SB_BASE=http://<site>:<port> tests/ui/run_all.sh shots   # browser tests (needs demo data, see script)
+# note: `bench run-tests` switches the site scheduler off; run `bench --site <site> enable-scheduler`
+# before the browser tests (the imports need it), and load demo data again
 ```
 
 Code style: `pre-commit install` (ruff, eslint, prettier, pyupgrade).

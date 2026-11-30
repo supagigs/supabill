@@ -18,7 +18,15 @@ const check = (name, ok, extra = '') => results.push(`${ok ? 'PASS' : 'FAIL'}  $
 
   // a fresh invoice = the latest number
   const boot = (await (await c.request.get(BASE + '/api/method/supabill.api.invoice.bootstrap')).json()).message;
-  const client = boot.clients.find((x) => x.name === 'Northwind Rentals') || boot.clients[0];
+  // own client, so demo clients' "last invoice" (used by other tests) stays untouched
+  const cname = 'Delete Test Client';
+  if (!boot.clients.find((x) => x.name === cname)) {
+    const mk = await c.request.post(BASE + '/api/method/supabill.api.setup.save_client', { headers: H, data: { values: {
+      client_name: cname, address: '1 Test Road, Austin, TX', country: 'United States', currency: 'USD', wallet: 'Briskpe',
+      tax_treatment: 'Export under LUT', payment_terms_days: 0 } } });
+    if (!mk.ok()) throw new Error('client: ' + (await mk.text()).slice(0, 200));
+  }
+  const client = { name: cname };
   const made = await api('supabill.api.invoice.create_invoice', { payload: { client: client.name, invoice_date: new Date().toISOString().slice(0, 10),
     items: [{ description: 'Delete test', qty: 1, rate: 10 }], client_request_id: 'del-' + Date.now() } });
   const name = made.name;
