@@ -102,6 +102,62 @@ function problem(r: Row): string {
   if (!r.client && !r.client_label) return 'Choose a client'
   return addressProblem(r) || r.errors.filter((e) => !NUMBER_ERR.test(e) && !WALLET_ERR.test(e) && !ADDRESS_ERR.test(e))[0] || ''
 }
+/** All blocking problems of a row (not just the first), so each can get its own fix box. */
+function problems(r: Row): string[] {
+  const first = problem(r)
+  if (!first) return []
+  const list = [first]
+  if (first !== addressProblem(r) && addressProblem(r)) list.push(addressProblem(r))
+  for (const e of r.errors) if (!NUMBER_ERR.test(e) && !WALLET_ERR.test(e) && !ADDRESS_ERR.test(e) && !list.includes(e)) list.push(e)
+  return list
+}
+
+// Fix boxes: which value the user can type for a given problem
+interface Fix { field: string; label: string; kind: 'text' | 'area' | 'select'; options?: string[]; placeholder?: string }
+const FIXES: [RegExp, Fix][] = [
+  [/address/i, { field: 'client_address', label: 'Client address', kind: 'area', placeholder: 'Street, city, state, ZIP, country' }],
+  [/CBIC/i, { field: 'cbic_rate', label: 'CBIC rate', kind: 'text', placeholder: 'e.g. 88.45' }],
+  [/^Due date/i, { field: 'due_date', label: 'Due date', kind: 'text', placeholder: 'DD-MM-YYYY' }],
+  [/Invoice date/i, { field: 'invoice_date', label: 'Invoice date', kind: 'text', placeholder: 'DD-MM-YYYY' }],
+  [/Amount/i, { field: 'amount', label: 'Amount before tax', kind: 'text', placeholder: 'e.g. 1972.42' }],
+  [/Currency/i, { field: 'currency', label: 'Currency', kind: 'text', placeholder: 'USD' }],
+  [/Tax treatment/i, { field: 'tax_treatment', label: 'Tax treatment', kind: 'select', options: ['Export under LUT', 'IGST 18%', 'CGST + SGST 9+9'] }],
+  [/Payment status/i, { field: 'payment_status', label: 'Payment status', kind: 'select', options: ['Pending', 'Partially received', 'Received'] }],
+  [/Received \(INR\)/i, { field: 'received_inr', label: 'Received (INR)', kind: 'text' }],
+  [/Bank Charges \(\$\)/i, { field: 'bank_charges_usd', label: 'Bank charges ($)', kind: 'text' }],
+  [/Bank Charges \(Rs\)/i, { field: 'bank_charges_inr', label: 'Bank charges (Rs)', kind: 'text' }],
+]
+function fixes(r: Row): Fix[] {
+  const out: Fix[] = []
+  for (const p of problems(r)) {
+    const hit = FIXES.find(([rx]) => rx.test(p))
+    if (hit && !out.some((f) => f.field === hit[1].field)) out.push(hit[1])
+  }
+  return out
+}
+const checking = ref<Record<number, boolean>>({})
+/** Saves a typed value into the row and re-runs the review rules for it on the server. */
+async function applyFix(r: Row, field: string, value: string) {
+  if ((r.values[field] || '') === value) return
+  checking.value[r.row] = true
+  try {
+    const out = await call('supabill.api.invoice_import.recheck', {
+      row: { row: r.row, file: r.file, invoice_number: r.invoice_number, values: r.values, edits: { [field]: value } },
+    })
+    r.values = out.values
+    r.errors = out.errors
+    r.warnings = out.warnings
+    r.summary = out.summary
+    if (!r.wallet && out.wallet) r.wallet = out.wallet
+    if (field === 'client_address' && r.new_client && value.trim() && r.client_label) {
+      // the same new client on other rows gets the same address
+      for (const o of rows.value) if (o !== r && o.new_client && !o.client && o.client_label === r.client_label && !(o.values.client_address || '').trim()) {
+        o.values = { ...o.values, client_address: value }
+        o.errors = o.errors.filter((e) => !ADDRESS_ERR.test(e))
+      }
+    }
+  } catch (e: any) { toast.error(e.message) } finally { checking.value[r.row] = false }
+}
 const blocking = computed(() => rows.value.filter((r) => problem(r)).length)
 const summary = computed(() => {
   const c = { create: 0, update: 0, skip: 0 }
@@ -204,10 +260,25 @@ const title = computed(() => (props.mode === 'csv' ? 'Import invoices from CSV' 
               <td class="sb-num whitespace-nowrap">{{ r.summary.amount ? money(r.summary.amount, r.summary.currency || 'USD') : '—' }}</td>
               <td class="whitespace-nowrap text-xs">{{ r.summary.tax || '—' }}</td>
             </tr>
-            <tr v-if="problem(r) || messages(r).length" class="msg-row">
+            <tr v-if="problems(r).length || messages(r).length" class="msg-row">
               <td></td>
               <td colspan="8" class="pb-2 pt-0 text-xs">
-                <div v-if="problem(r)" class="font-medium text-ink-red-6">✕ {{ problem(r) }}</div>
+                <div v-for="p in problems(r)" :key="p" class="font-medium text-ink-red-6">✕ {{ p }}</div>
+                <div v-if="fixes(r).length" class="mt-1.5 flex flex-wrap items-end gap-3 rounded-4 bg-surface-gray-1 p-2">
+                  <label v-for="f in fixes(r)" :key="f.field" class="flex flex-col gap-1 text-ink-gray-6">
+                    <span>{{ f.label }}</span>
+                    <textarea v-if="f.kind === 'area'" class="cell !h-14 w-80 !leading-5" :placeholder="f.placeholder" :value="r.values[f.field] || ''"
+                      :aria-label="`${f.label}, ${r.file || 'row ' + r.row}`" @change="(e: any) => applyFix(r, f.field, e.target.value)" />
+                    <select v-else-if="f.kind === 'select'" class="cell" :value="r.values[f.field] || ''" :aria-label="`${f.label}, ${r.file || 'row ' + r.row}`"
+                      @change="(e: any) => applyFix(r, f.field, e.target.value)">
+                      <option value="" disabled>Choose…</option><option v-for="o in f.options" :key="o" :value="o">{{ o }}</option>
+                    </select>
+                    <input v-else class="cell w-36" :placeholder="f.placeholder" :value="r.values[f.field] || ''" :aria-label="`${f.label}, ${r.file || 'row ' + r.row}`"
+                      @change="(e: any) => applyFix(r, f.field, e.target.value)" />
+                  </label>
+                  <span v-if="checking[r.row]" class="pb-1 text-ink-gray-5">Checking…</span>
+                  <span v-else class="pb-1 text-ink-gray-5">Type the value and press Tab — the row is re-checked.</span>
+                </div>
                 <div v-for="m in messages(r)" :key="m" class="text-ink-amber-7">! {{ m }}</div>
               </td>
             </tr>

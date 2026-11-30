@@ -75,6 +75,27 @@ def review_files(file_urls) -> dict:
 	return out
 
 
+EDITABLE = ("invoice_date", "due_date", "currency", "amount", "tax_treatment", "client_address", "client_country",
+	"cbic_rate", "payment_status", "received_inr", "bank_charges_usd", "bank_charges_inr")
+
+
+@frappe.whitelist(methods=["POST"])
+@rate_limit(limit=120, seconds=60)
+def recheck(row) -> dict:
+	"""Re-runs the review rules on one row after the user fixed a value in the review screen.
+	Only the values listed in EDITABLE can be changed this way; the rest stay as read from the file."""
+	_manager()
+	row = _load(row) or {}
+	v = dict(row.get("values") or {})
+	edits = {k: str(x if x is not None else "") for k, x in (row.get("edits") or {}).items() if k in EDITABLE}
+	v.update(edits)
+	v["invoice_number"] = (row.get("invoice_number") or v.get("invoice_number") or "").strip()
+	out = ii.review([{**v, "row": row.get("row"), "file": row.get("file")}])["rows"][0]
+	out["values"]["source_file"] = v.get("source_file", "")
+	out["values"]["bank_details"] = v.get("bank_details", "")
+	return out
+
+
 @frappe.whitelist(methods=["POST"])
 def discard_files(file_urls) -> dict:
 	"""Deletes uploaded files that were not imported (review cancelled)."""
